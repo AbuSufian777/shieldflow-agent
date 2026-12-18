@@ -1,5 +1,10 @@
 # 🛡️ ShieldFlow Agent
 
+[![Tests](https://github.com/AbuSufian777/shieldflow-agent/actions/workflows/test.yml/badge.svg)](https://github.com/AbuSufian777/shieldflow-agent/actions/workflows/test.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![n8n](https://img.shields.io/badge/n8n-importable%20workflows-FF6D5A)](https://n8n.io)
+[![No credentials](https://img.shields.io/badge/credentials-placeholders%20only-brightgreen)](#-privacy--safety)
+
 **Check the link before you click. Book the slot before it is gone.**
 
 ShieldFlow Agent is a free, open-source pair of importable [n8n](https://n8n.io) workflows by **Abu Sufian**. It takes two ideas people build all the time — a Messenger automation bot and an appointment agent — and makes them safer, calmer, and easier to run.
@@ -31,13 +36,26 @@ Booking, cancelling, and rescheduling in one tidy flow.
 
 The booking store uses n8n static data so it runs anywhere with zero setup. For production, swap that one node for Google Calendar or a database — the rest does not change.
 
+## 📊 At a glance
+
+| | Scam-Link Guard | Appointment Agent |
+| --- | --- | --- |
+| Input | Messenger webhook + Telegram trigger | Booking webhook |
+| First step | Normalise, rate-limit, dedupe | Validate the request |
+| Core check | Link risk score + reasons | Slot conflict check |
+| Human in the loop | `handoff: true` on high risk | Next-slot suggestions when taken |
+| Output | `{channel, to, text, handoff}` | `{to, text, reminderAt}` |
+| Error handling | Safe log, no message text | Safe log, no personal data |
+
+Typical one-off bots reply to everything, check nothing twice, and log whatever breaks. ShieldFlow adds the boring parts that matter: validation, rate limits, dedupe, conflict checks, human handoff, and logs that never contain secrets. Architecture and diagrams: [`docs/architecture.md`](docs/architecture.md).
+
 ## 🚀 Quick start
 
 1. In n8n, choose **Workflows → Import from File** and import either JSON from `workflows/`.
 2. Add your own credentials where the placeholder notes tell you to (Telegram bot, Meta app, your sender of choice).
 3. Activate the workflow and send a test payload from `examples/sample-payloads.json`.
 
-Full steps, including webhook setup and production swaps, are in [`docs/setup.md`](docs/setup.md).
+Full steps, including webhook setup and production swaps, are in [`docs/setup.md`](docs/setup.md). Ready-made calls are in [`examples/curl-examples.sh`](examples/curl-examples.sh).
 
 ## 🧪 Tests
 
@@ -45,13 +63,17 @@ Full steps, including webhook setup and production swaps, are in [`docs/setup.md
 node tests/test.js
 ```
 
-The test validates both workflow files: valid JSON, unique node names and IDs, every connection pointing at a real node, the required safety branches present, and no credential-looking secrets anywhere.
+The test validates both workflow files (valid JSON, unique node names and IDs, connection integrity, branch counts, no orphan nodes, Code-node JavaScript syntax), the sample payloads, and scans the whole repo for credential-looking secrets. CI runs it on every push and pull request.
 
 ## 🔒 Privacy & safety
 
 - Placeholders only — never commit real tokens to a workflow file
 - Error logs contain the failure, never message contents or secrets
 - The risk score is a first pass, not a guarantee; the full check lives at [LinkShield BD](https://abusufian777.github.io/linkshield-bd/)
+
+## 🤝 Contributing & security
+
+See [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`SECURITY.md`](SECURITY.md).
 
 ## 📄 Licence
 
