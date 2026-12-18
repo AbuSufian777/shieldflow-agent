@@ -7,11 +7,11 @@
 
 **Check the link before you click. Book the slot before it is gone.**
 
-ShieldFlow Agent is a free, open-source pair of importable [n8n](https://n8n.io) workflows by **Abu Sufian**. It takes two ideas people build all the time — a Messenger automation bot and an appointment agent — and makes them safer, calmer, and easier to run.
+ShieldFlow Agent is a free, open-source set of three importable [n8n](https://n8n.io) workflows by **Abu Sufian**. It takes two ideas people build all the time — a Messenger automation bot and an appointment agent — and makes them safer, calmer, and easier to run.
 
 No credentials are included. Every token, webhook, and sender is a clearly marked placeholder for your own accounts.
 
-## ✨ The two workflows
+## ✨ The three workflows
 
 ### 1. Messenger & Telegram Scam-Link Guard
 `workflows/01-messenger-telegram-scam-link-guard.json`
@@ -35,6 +35,41 @@ Booking, cancelling, and rescheduling in one tidy flow.
 - The same safe error handling as workflow 1
 
 The booking store uses n8n static data so it runs anywhere with zero setup. For production, swap that one node for Google Calendar or a database — the rest does not change.
+
+### 3. Daily Digest & Health-Check Agent
+`workflows/03-daily-digest-health-check-agent.json`
+
+A calm 08:00 summary instead of silent failures.
+
+- Counts only — links checked, high-risk blocked, bookings, cancellations, errors. **No message text, names, or phone numbers**
+- **Health check** first: an unreplaced placeholder or an error spike sends an alert instead of a digest
+- Digest in **English or Bangla** (`lang: 'en'` / `'bn'`)
+- Same safe error handling; the sender node returns a clean `{to, text, alert}` payload for your own credentials
+
+## 🗺️ Diagram
+
+```mermaid
+flowchart LR
+    M[Messenger / Telegram] --> G[01 Scam-Link Guard]
+    B[Booking webhook] --> A[02 Appointment Agent]
+    G --> C[(Daily counters)]
+    A --> C
+    C --> D[03 Daily Digest + Health Check]
+    D --> S[Your sender: Telegram / Messenger / email]
+```
+
+Text version for screen readers: messages flow into the scam-link guard, bookings into the appointment agent; both update daily counters; the digest agent reads the counters each morning and sends a summary or an alert through your own sender. Full diagrams: [`docs/architecture.md`](docs/architecture.md).
+
+## ✅ Feature checklist
+
+- [x] Messenger + Telegram scam-link guard with rate limit and dedupe
+- [x] Risk verdicts with reasons and human handoff on high risk
+- [x] Appointment booking, cancel, and reschedule with conflict checks
+- [x] 1-hour reminder payload and next-slot suggestions
+- [x] Daily digest and health-check alerts, English and Bangla
+- [x] Placeholders only — tests scan the whole repo for secrets
+- [x] Imports inactive; safe error logs with no message contents
+- [ ] Your own sender credentials wired in (only you can do this step)
 
 ## 📊 At a glance
 
@@ -63,7 +98,7 @@ Full steps, including webhook setup and production swaps, are in [`docs/setup.md
 node tests/test.js
 ```
 
-The test validates both workflow files (valid JSON, unique node names and IDs, connection integrity, branch counts, no orphan nodes, Code-node JavaScript syntax), the sample payloads, and scans the whole repo for credential-looking secrets. CI runs it on every push and pull request.
+The test validates all three workflow files (valid JSON, unique node names and IDs, connection integrity, branch counts, no orphan nodes, Code-node JavaScript syntax), the sample payloads, and scans the whole repo for credential-looking secrets. CI runs it on every push and pull request.
 
 ## 🔒 Privacy & safety
 
@@ -73,7 +108,7 @@ The test validates both workflow files (valid JSON, unique node names and IDs, c
 
 ## 🤝 Contributing & security
 
-See [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`SECURITY.md`](SECURITY.md).
+See [`CONTRIBUTING.md`](CONTRIBUTING.md), [`SECURITY.md`](SECURITY.md), [`docs/troubleshooting.md`](docs/troubleshooting.md), [`docs/faq.md`](docs/faq.md), and [`CHANGELOG.md`](CHANGELOG.md).
 
 ## 📄 Licence
 

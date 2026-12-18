@@ -1,0 +1,10 @@
+# Never commit credentials or local n8n state
+.env
+.env.*
+*.key
+*.pem
+credentials*.json
+.n8n/
+node_modules/
+.DS_Store
+*.log
