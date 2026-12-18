@@ -1,6 +1,6 @@
 # ShieldFlow Agent — Architecture
 
-Two small workflows, one idea: validate first, act second, and never leak a secret into a log.
+Three small workflows, one idea: validate first, act second, and never leak a secret into a log.
 
 ## Workflow 1 — Messenger & Telegram Scam-Link Guard
 
@@ -67,5 +67,25 @@ Design notes:
 | --- | --- |
 | No credentials in the repo | Placeholders only; tests scan every file for token-shaped secrets |
 | No message text in error logs | Error handler logs the failure, never the payload |
-| Imports inactive | Both workflows ship with `active: false` |
+| Imports inactive | All workflows ship with `active: false` |
 | Human stays in the loop | High-risk links set `handoff: true` |
+
+## Workflow 3 — Daily Digest & Health-Check Agent
+
+```mermaid
+flowchart TD
+    DS[Daily Schedule 08:00] --> CS[Collect Stats]
+    CS --> HC[Health Check]
+    HC --> H{Healthy?}
+    H -- yes --> BD[Build Digest]
+    H -- no --> BA[Build Alert]
+    BD --> SD[Send Digest]
+    BA --> SD
+    E[Error Handler] --> L[Log Error Safely]
+```
+
+Design notes:
+
+- **Counts, never contents:** the digest reads daily counters only — no message text, names, or phone numbers.
+- **Fail loud, not silent:** an unreplaced `digestTo` placeholder or 10+ errors turns the digest into an alert.
+- **Two languages:** English and Bangla digest text, chosen by one `lang` field.
