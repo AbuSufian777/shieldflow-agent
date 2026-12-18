@@ -1,0 +1,438 @@
+{
+  "name": "ShieldFlow — Smart Appointment & Reminder Agent",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "shieldflow-appointment",
+        "responseMode": "responseNode"
+      },
+      "id": "w2-01",
+      "name": "Booking Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1,
+      "position": [
+        240,
+        400
+      ],
+      "notes": "Placeholder endpoint. Payloads: book / cancel / reschedule. See examples/sample-payloads.json"
+    },
+    {
+      "parameters": {
+        "jsCode": "const b=$input.first().json.body||$input.first().json;\nconst action=(b.action||'book').toLowerCase();\nconst errors=[];\nif(!['book','cancel','reschedule'].includes(action))errors.push('action must be book, cancel or reschedule');\nif(action==='book'&&(!b.name||!b.phone||!b.service||!b.start))errors.push('book needs name, phone, service, start');\nif(action!=='book'&&!b.bookingId)errors.push(action+' needs bookingId');\nif(action==='reschedule'&&!b.newStart)errors.push('reschedule needs newStart');\nreturn [{json:{...b,action,valid:errors.length===0,errors}}];"
+      },
+      "id": "w2-02",
+      "name": "Validate Request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 1,
+      "position": [
+        460,
+        400
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "boolean": [
+            {
+              "value1": "={{$json.valid}}",
+              "value2": true
+            }
+          ]
+        }
+      },
+      "id": "w2-03",
+      "name": "Valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [
+        680,
+        400
+      ]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "string": [
+                  {
+                    "value1": "={{$json.action}}",
+                    "value2": "book"
+                  }
+                ]
+              }
+            },
+            {
+              "conditions": {
+                "string": [
+                  {
+                    "value1": "={{$json.action}}",
+                    "value2": "cancel"
+                  }
+                ]
+              }
+            },
+            {
+              "conditions": {
+                "string": [
+                  {
+                    "value1": "={{$json.action}}",
+                    "value2": "reschedule"
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "id": "w2-04",
+      "name": "Route Action",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 1,
+      "position": [
+        900,
+        400
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Placeholder store: swap static data for Google Calendar / a database in production.\nconst s=$getWorkflowStaticData('global');s.bookings=s.bookings||[];\nconst j=$input.first().json;const start=new Date(j.start).getTime();const mins=j.durationMin||30;const end=start+mins*60000;\nconst clash=s.bookings.find(x=>x.status==='confirmed'&&start<x.end&&end>x.start);\nreturn [{json:{...j,startMs:start,endMs:end,conflict:!!clash,clashId:clash?.id||null}}];"
+      },
+      "id": "w2-05",
+      "name": "Conflict Check",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 1,
+      "position": [
+        1120,
+        240
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "boolean": [
+            {
+              "value1": "={{$json.conflict}}",
+              "value2": false
+            }
+          ]
+        }
+      },
+      "id": "w2-06",
+      "name": "Slot Free?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [
+        1340,
+        240
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const s=$getWorkflowStaticData('global');const j=$input.first().json;\nconst booking={id:'SF-'+Date.now().toString(36).toUpperCase(),name:j.name,phone:j.phone,service:j.service,start:j.startMs,end:j.endMs,status:'confirmed'};\ns.bookings.push(booking);\nreturn [{json:{...j,booking,reply:'✅ Booked '+booking.id+': '+j.service+' at '+new Date(j.startMs).toLocaleString()+'. Reply CANCEL '+booking.id+' to cancel.'}}];"
+      },
+      "id": "w2-07",
+      "name": "Create Booking",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 1,
+      "position": [
+        1560,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const j=$input.first().json;const base=j.endMs;\nconst opts=[0,1,2].map(i=>new Date(base+i*30*60000).toLocaleString());\nreturn [{json:{...j,reply:'That slot is taken. Next options: '+opts.join(' · ')}}];"
+      },
+      "id": "w2-08",
+      "name": "Suggest Next Slots",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 1,
+      "position": [
+        1560,
+        320
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const s=$getWorkflowStaticData('global');s.bookings=s.bookings||[];\nconst j=$input.first().json;const b=s.bookings.find(x=>x.id===j.bookingId);\nif(!b)return [{json:{...j,reply:'Booking '+j.bookingId+' not found.'}}];\nb.status='cancelled';\nreturn [{json:{...j,booking:b,reply:'Cancelled '+b.id+'. The slot is free again.'}}];"
+      },
+      "id": "w2-09",
+      "name": "Cancel Booking",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 1,
+      "position": [
+        1120,
+        440
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const s=$getWorkflowStaticData('global');s.bookings=s.bookings||[];\nconst j=$input.first().json;const b=s.bookings.find(x=>x.id===j.bookingId&&x.status==='confirmed');\nif(!b)return [{json:{...j,reply:'Booking '+j.bookingId+' not found or already cancelled.'}}];\nconst start=new Date(j.newStart).getTime();const end=start+(b.end-b.start);\nconst clash=s.bookings.find(x=>x.id!==b.id&&x.status==='confirmed'&&start<x.end&&end>x.start);\nif(clash)return [{json:{...j,reply:'New slot clashes with '+clash.id+'. Pick another time.'}}];\nb.start=start;b.end=end;\nreturn [{json:{...j,booking:b,reply:'✅ Rescheduled '+b.id+' to '+new Date(start).toLocaleString()+'.'}}];"
+      },
+      "id": "w2-10",
+      "name": "Reschedule Booking",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 1,
+      "position": [
+        1120,
+        600
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Placeholder: hand this to a Wait + send-message pair, or your calendar's reminder.\nconst j=$input.first().json;\nreturn [{json:{...j,reminderAt:new Date(j.booking.start-60*60000).toISOString(),reminderText:'Reminder: '+j.booking.service+' in 1 hour ('+j.booking.id+').'}}];"
+      },
+      "id": "w2-11",
+      "name": "Schedule Reminder",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 1,
+      "position": [
+        1780,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Placeholder sender: connect Telegram / WhatsApp / SMS / email with your own credentials.\nconst j=$input.first().json;\nreturn [{json:{to:j.phone||j.booking?.phone||null,text:j.reply,reminderAt:j.reminderAt||null}}];"
+      },
+      "id": "w2-12",
+      "name": "Send Confirmation",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 1,
+      "position": [
+        2000,
+        320
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const j=$input.first().json;\nreturn [{json:{...j,reply:'Sorry, that request was incomplete: '+j.errors.join('; ')}}];"
+      },
+      "id": "w2-13",
+      "name": "Invalid Request Reply",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 1,
+      "position": [
+        900,
+        640
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "w2-14",
+      "name": "Error Handler",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        240,
+        820
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const e=$input.first().json;\nreturn [{json:{at:new Date().toISOString(),workflow:e.workflow?.name||'shieldflow',error:e.execution?.error?.message||'unknown'}}];"
+      },
+      "id": "w2-15",
+      "name": "Log Error Safely",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 1,
+      "position": [
+        460,
+        820
+      ]
+    }
+  ],
+  "connections": {
+    "Booking Webhook": {
+      "main": [
+        [
+          {
+            "node": "Validate Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Request": {
+      "main": [
+        [
+          {
+            "node": "Valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Valid?": {
+      "main": [
+        [
+          {
+            "node": "Route Action",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Invalid Request Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route Action": {
+      "main": [
+        [
+          {
+            "node": "Conflict Check",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Cancel Booking",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Reschedule Booking",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Conflict Check": {
+      "main": [
+        [
+          {
+            "node": "Slot Free?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Slot Free?": {
+      "main": [
+        [
+          {
+            "node": "Create Booking",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Suggest Next Slots",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create Booking": {
+      "main": [
+        [
+          {
+            "node": "Schedule Reminder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Schedule Reminder": {
+      "main": [
+        [
+          {
+            "node": "Send Confirmation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Suggest Next Slots": {
+      "main": [
+        [
+          {
+            "node": "Send Confirmation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Cancel Booking": {
+      "main": [
+        [
+          {
+            "node": "Send Confirmation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Reschedule Booking": {
+      "main": [
+        [
+          {
+            "node": "Send Confirmation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Invalid Request Reply": {
+      "main": [
+        [
+          {
+            "node": "Send Confirmation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Error Handler": {
+      "main": [
+        [
+          {
+            "node": "Log Error Safely",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataErrorExecution": "all"
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": [
+    {
+      "name": "shieldflow"
+    },
+    {
+      "name": "appointment"
+    }
+  ]
+}

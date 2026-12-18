@@ -1,0 +1,411 @@
+{
+  "name": "ShieldFlow — Messenger & Telegram Scam-Link Guard",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "shieldflow-messenger",
+        "responseMode": "responseNode"
+      },
+      "id": "w1-01",
+      "name": "Messenger Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1,
+      "position": [
+        240,
+        300
+      ],
+      "notes": "Placeholder: point your Meta app webhook here. Verify token in Meta dashboard."
+    },
+    {
+      "parameters": {
+        "updates": [
+          "message"
+        ]
+      },
+      "id": "w1-02",
+      "name": "Telegram Trigger",
+      "type": "n8n-nodes-base.telegramTrigger",
+      "typeVersion": 1,
+      "position": [
+        240,
+        520
+      ],
+      "notes": "Placeholder credential: your own Telegram bot token."
+    },
+    {
+      "parameters": {
+        "jsCode": "// One shape for both channels, so the rest stays simple.\nconst b=$input.first().json;\nconst text=b.message?.text||b.entry?.[0]?.messaging?.[0]?.message?.text||'';\nconst sender=String(b.message?.chat?.id||b.entry?.[0]?.messaging?.[0]?.sender?.id||'unknown');\nconst channel=b.message?.chat?'telegram':'messenger';\nconst links=(text.match(/https?:\\/\\/[^\\s]+/gi)||[]).map(u=>u.replace(/[),.]+$/,''));\nreturn [{json:{channel,sender,text,links,receivedAt:new Date().toISOString()}}];"
+      },
+      "id": "w1-03",
+      "name": "Normalize Message",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 1,
+      "position": [
+        460,
+        400
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Static data keeps this light: 10 msgs/min per sender, same link once per 10 min.\nconst s=$getWorkflowStaticData('global'); s.seen=s.seen||{}; s.hits=s.hits||{};\nconst {sender,links}= $input.first().json; const now=Date.now();\ns.hits[sender]=(s.hits[sender]||[]).filter(t=>now-t<60000); s.hits[sender].push(now);\nconst fresh=links.filter(u=>!s.seen[sender+u]||now-s.seen[sender+u]>600000);\nfresh.forEach(u=>s.seen[sender+u]=now);\nreturn [{json:{...$input.first().json,links:fresh,rateLimited:s.hits[sender].length>10}}];"
+      },
+      "id": "w1-04",
+      "name": "Rate Limit + Dedupe",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 1,
+      "position": [
+        680,
+        400
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "boolean": [
+            {
+              "value1": "={{$json.rateLimited}}",
+              "value2": true
+            }
+          ]
+        }
+      },
+      "id": "w1-05",
+      "name": "Rate Limited?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [
+        900,
+        400
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "number": [
+            {
+              "value1": "={{$json.links.length}}",
+              "operation": "larger",
+              "value2": 0
+            }
+          ]
+        }
+      },
+      "id": "w1-06",
+      "name": "Has Link?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [
+        1120,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Lightweight first pass inspired by LinkShield BD signals.\n// For the full check, send the user to https://abusufian777.github.io/linkshield-bd/\nconst brands=['bkash','nagad','rocket','facebook','google','whatsapp','telegram'];\nconst shorteners=['bit.ly','tinyurl.com','t.co','qrco.de','genqrco.de'];\nfunction score(raw){let s=0;const reasons=[];let u;try{u=new URL(raw)}catch{return{url:raw,score:80,verdict:'high',reasons:['not a valid URL']}}\nconst host=u.hostname.toLowerCase();\nif(u.protocol!=='https:'){s+=25;reasons.push('not HTTPS')}\nif(/^\\d+\\.\\d+\\.\\d+\\.\\d+$/.test(host)){s+=35;reasons.push('raw IP address')}\nif(shorteners.some(d=>host===d||host.endsWith('.'+d))){s+=30;reasons.push('shortened link hides destination')}\nfor(const b of brands){if(host.includes(b)&&!host.endsWith(b+'.com')&&!host.endsWith(b+'.com.bd')){s+=45;reasons.push('looks like '+b+' but is not its real domain')}}\nif(/free|bonus|prize|winner|otp|verify-now/i.test(raw)){s+=25;reasons.push('urgent prize/OTP wording')}\nif((host.match(/-/g)||[]).length>=2){s+=15;reasons.push('many hyphens in domain')}\ns=Math.min(100,s);return{url:raw,score:s,verdict:s>=60?'high':s>=30?'caution':'okay',reasons}}\nconst j=$input.first().json;const results=j.links.map(score);\nconst worst=results.reduce((a,r)=>r.score>a.score?r:a,results[0]);\nreturn [{json:{...j,results,worst}}];"
+      },
+      "id": "w1-07",
+      "name": "LinkShield Risk Check",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 1,
+      "position": [
+        1340,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "number": [
+            {
+              "value1": "={{$json.worst.score}}",
+              "operation": "largerEqual",
+              "value2": 60
+            }
+          ]
+        }
+      },
+      "id": "w1-08",
+      "name": "High Risk?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [
+        1560,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const j=$input.first().json;\nconst reply='⚠️ High risk ('+j.worst.score+'/100): '+j.worst.url+'\\n'+j.worst.reasons.join(', ')+'\\nDo not open it, log in, or pay. Full check: https://abusufian777.github.io/linkshield-bd/\\nA human has been notified.';\nreturn [{json:{...j,reply,handoff:true}}];"
+      },
+      "id": "w1-09",
+      "name": "Warn User + Human Handoff",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 1,
+      "position": [
+        1780,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const j=$input.first().json;\nconst lines=j.results.map(r=>(r.verdict==='okay'?'✅':'⚠️')+' '+r.score+'/100 '+r.url+(r.reasons.length?' — '+r.reasons.join(', '):''));\nreturn [{json:{...j,reply:lines.join('\\n')+'\\nFull check: https://abusufian777.github.io/linkshield-bd/'}}];"
+      },
+      "id": "w1-10",
+      "name": "Reply With Verdict",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 1,
+      "position": [
+        1780,
+        400
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "return [{json:{...$input.first().json,reply:'Send me any suspicious link and I will check it before you click. 🛡️'}}];"
+      },
+      "id": "w1-11",
+      "name": "No Link Help Reply",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 1,
+      "position": [
+        1340,
+        520
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "return [{json:{...$input.first().json,reply:'One moment please — too many messages in a minute. Try again shortly.'}}];"
+      },
+      "id": "w1-12",
+      "name": "Slow Down Reply",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 1,
+      "position": [
+        1120,
+        520
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Placeholder: wire this to Telegram Send Message / Messenger Send API nodes\n// with your own credentials. Never hard-code tokens in the workflow.\nconst j=$input.first().json;\nreturn [{json:{channel:j.channel,to:j.sender,text:j.reply,handoff:!!j.handoff}}];"
+      },
+      "id": "w1-13",
+      "name": "Send Reply (channel router)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 1,
+      "position": [
+        2000,
+        320
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "w1-14",
+      "name": "Error Handler",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        240,
+        760
+      ],
+      "notes": "Attach as this workflow's Error Workflow, or copy these nodes into one."
+    },
+    {
+      "parameters": {
+        "jsCode": "// Log the failure, never the user's message or any token.\nconst e=$input.first().json;\nreturn [{json:{at:new Date().toISOString(),workflow:e.workflow?.name||'shieldflow',error:e.execution?.error?.message||'unknown'}}];"
+      },
+      "id": "w1-15",
+      "name": "Log Error Safely",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 1,
+      "position": [
+        460,
+        760
+      ]
+    }
+  ],
+  "connections": {
+    "Messenger Webhook": {
+      "main": [
+        [
+          {
+            "node": "Normalize Message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Telegram Trigger": {
+      "main": [
+        [
+          {
+            "node": "Normalize Message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize Message": {
+      "main": [
+        [
+          {
+            "node": "Rate Limit + Dedupe",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Rate Limit + Dedupe": {
+      "main": [
+        [
+          {
+            "node": "Rate Limited?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Rate Limited?": {
+      "main": [
+        [
+          {
+            "node": "Slow Down Reply",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Has Link?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has Link?": {
+      "main": [
+        [
+          {
+            "node": "LinkShield Risk Check",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "No Link Help Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "LinkShield Risk Check": {
+      "main": [
+        [
+          {
+            "node": "High Risk?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "High Risk?": {
+      "main": [
+        [
+          {
+            "node": "Warn User + Human Handoff",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Reply With Verdict",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Warn User + Human Handoff": {
+      "main": [
+        [
+          {
+            "node": "Send Reply (channel router)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Reply With Verdict": {
+      "main": [
+        [
+          {
+            "node": "Send Reply (channel router)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "No Link Help Reply": {
+      "main": [
+        [
+          {
+            "node": "Send Reply (channel router)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Slow Down Reply": {
+      "main": [
+        [
+          {
+            "node": "Send Reply (channel router)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Error Handler": {
+      "main": [
+        [
+          {
+            "node": "Log Error Safely",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataErrorExecution": "all"
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": [
+    {
+      "name": "shieldflow"
+    },
+    {
+      "name": "security"
+    }
+  ]
+}
