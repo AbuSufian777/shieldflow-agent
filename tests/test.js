@@ -13,6 +13,7 @@ function check(label, ok) {
 const files = {
   guard: 'workflows/01-messenger-telegram-scam-link-guard.json',
   appointment: 'workflows/02-smart-appointment-reminder-agent.json',
+  digest: 'workflows/03-daily-digest-health-check-agent.json',
 };
 
 const requiredNodes = {
@@ -25,6 +26,10 @@ const requiredNodes = {
     'Booking Webhook', 'Validate Request', 'Conflict Check',
     'Create Booking', 'Cancel Booking', 'Reschedule Booking',
     'Schedule Reminder', 'Error Handler',
+  ],
+  digest: [
+    'Daily Schedule', 'Collect Stats', 'Health Check', 'Healthy?',
+    'Build Digest', 'Build Alert', 'Send Digest', 'Error Handler',
   ],
 };
 
@@ -123,6 +128,29 @@ check('no credential-looking secrets anywhere in the repo (' + repoFiles.length 
 check('architecture, security, contributing, CI and curl examples exist',
   ['docs/architecture.md','SECURITY.md','CONTRIBUTING.md','.github/workflows/test.yml','examples/curl-examples.sh']
     .every(f => fs.existsSync(path.join(root, f))));
+
+// --- Cycle 2 checks: workflow 03, docs, templates, README ---
+check('troubleshooting, faq, changelog and gitignore exist',
+  ['docs/troubleshooting.md','docs/faq.md','CHANGELOG.md','.gitignore']
+    .every(f => fs.existsSync(path.join(root, f))));
+check('issue and PR templates exist',
+  ['.github/ISSUE_TEMPLATE/bug_report.md','.github/ISSUE_TEMPLATE/feature_request.md','.github/pull_request_template.md']
+    .every(f => fs.existsSync(path.join(root, f))));
+const readme = fs.readFileSync(path.join(root, 'README.md'), 'utf8');
+check('README has diagram, checklist and workflow 03',
+  readme.includes('```mermaid') && readme.includes('Feature checklist') &&
+  readme.includes('03-daily-digest-health-check-agent.json'));
+check('README no longer says pair/two workflows',
+  !/pair of importable|The two workflows/.test(readme));
+check('gitignore blocks env and key files',
+  ['.env','*.key','*.pem'].every(p =>
+    fs.readFileSync(path.join(root, '.gitignore'), 'utf8').includes(p)));
+const digestRaw = fs.readFileSync(path.join(root, files.digest), 'utf8');
+check('digest supports English and Bangla, placeholder recipient',
+  digestRaw.includes("lang: 'en'") && digestRaw.includes('bn') &&
+  digestRaw.includes('REPLACE_WITH_YOUR_CHAT_ID'));
+check('templates warn against pasting secrets',
+  fs.readFileSync(path.join(root, '.github/ISSUE_TEMPLATE/bug_report.md'), 'utf8').includes('never a real token'));
 
 console.log(failed === 0 ? '\nAll ShieldFlow tests passed.' : '\n' + failed + ' test(s) failed.');
 process.exit(failed === 0 ? 0 : 1);
