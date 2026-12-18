@@ -1,0 +1,237 @@
+{
+  "name": "ShieldFlow — Daily Digest & Health-Check Agent",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 8 * * *"
+            }
+          ]
+        }
+      },
+      "id": "966f1d61-43fd-4be3-baaf-80a4d422464a",
+      "name": "Daily Schedule",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1,
+      "position": [
+        240,
+        400
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Reads counters the other ShieldFlow workflows keep in static data.\n// No message text, names, or phone numbers are read or reported.\nconst store = $getWorkflowStaticData('global');\nconst today = new Date().toISOString().slice(0, 10);\nconst stats = store.dailyStats || {};\nconst day = stats[today] || {};\nreturn [{ json: {\n  date: today,\n  linksChecked: day.linksChecked || 0,\n  highRiskBlocked: day.highRiskBlocked || 0,\n  bookingsCreated: day.bookingsCreated || 0,\n  bookingsCancelled: day.bookingsCancelled || 0,\n  errors: day.errors || 0,\n  // Set lang to 'bn' for a Bangla digest, 'en' for English.\n  lang: 'en',\n  // Replace with your own chat id / channel placeholder. Never a token.\n  digestTo: 'REPLACE_WITH_YOUR_CHAT_ID',\n} }];"
+      },
+      "id": "7492684b-bea1-497a-a5af-4ccff4f4696a",
+      "name": "Collect Stats",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 1,
+      "position": [
+        460,
+        400
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Simple, honest health check: are the placeholders replaced,\n// and did errors spike today? It never calls out with a secret.\nconst d = $input.first().json;\nconst problems = [];\nif (!d.digestTo || d.digestTo.startsWith('REPLACE_')) problems.push('digestTo placeholder is not replaced');\nif (d.errors >= 10) problems.push('error count is high today: ' + d.errors);\nreturn [{ json: { ...d, healthy: problems.length === 0, problems } }];"
+      },
+      "id": "4ef76c10-5119-4c74-b7e1-34dccdb1830a",
+      "name": "Health Check",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 1,
+      "position": [
+        680,
+        400
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "boolean": [
+            {
+              "value1": "={{ $json.healthy }}",
+              "value2": true
+            }
+          ]
+        }
+      },
+      "id": "035ec26b-d99a-425e-960a-37b7476e3344",
+      "name": "Healthy?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [
+        900,
+        400
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const d = $input.first().json;\nconst text = d.lang === 'bn'\n  ? 'ShieldFlow দৈনিক সারাংশ (' + d.date + ')\\nলিংক চেক: ' + d.linksChecked + ' · উচ্চ ঝুঁকি আটকানো: ' + d.highRiskBlocked + '\\nবুকিং: ' + d.bookingsCreated + ' · বাতিল: ' + d.bookingsCancelled + ' · ত্রুটি: ' + d.errors\n  : 'ShieldFlow daily digest (' + d.date + ')\\nLinks checked: ' + d.linksChecked + ' · High-risk blocked: ' + d.highRiskBlocked + '\\nBookings: ' + d.bookingsCreated + ' · Cancelled: ' + d.bookingsCancelled + ' · Errors: ' + d.errors;\nreturn [{ json: { to: d.digestTo, text, alert: false } }];"
+      },
+      "id": "09d1d9b9-236d-4676-a380-e043859e3d52",
+      "name": "Build Digest",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 1,
+      "position": [
+        1120,
+        240
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const d = $input.first().json;\nconst text = d.lang === 'bn'\n  ? 'ShieldFlow সতর্কতা (' + d.date + '): ' + d.problems.join('; ')\n  : 'ShieldFlow alert (' + d.date + '): ' + d.problems.join('; ');\nreturn [{ json: { to: d.digestTo, text, alert: true } }];"
+      },
+      "id": "73bbf3b0-2521-4071-a3bc-4487a34042e6",
+      "name": "Build Alert",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 1,
+      "position": [
+        1120,
+        560
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Returns a clean {to, text, alert} payload.\n// Wire this to your own Telegram / Messenger / email sender\n// with your own credentials. Nothing is sent by this node itself.\nconst d = $input.first().json;\nreturn [{ json: { to: d.to, text: d.text, alert: !!d.alert } }];"
+      },
+      "id": "5d19341a-9a70-430e-ac13-5299fef8775c",
+      "name": "Send Digest",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 1,
+      "position": [
+        1340,
+        400
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "80c973fa-e250-4c3e-a95d-7e127294536c",
+      "name": "Error Handler",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        240,
+        820
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Logs the failure only — never stats, chat ids, or secrets.\nconst e = $input.first().json;\nreturn [{ json: { logged: true, workflow: 'daily-digest', error: String(e.error && e.error.message || 'unknown').slice(0, 200) } }];"
+      },
+      "id": "220de73d-8879-4aaf-b160-f22600ce3cdb",
+      "name": "Log Error Safely",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 1,
+      "position": [
+        460,
+        820
+      ]
+    }
+  ],
+  "connections": {
+    "Daily Schedule": {
+      "main": [
+        [
+          {
+            "node": "Collect Stats",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Collect Stats": {
+      "main": [
+        [
+          {
+            "node": "Health Check",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Health Check": {
+      "main": [
+        [
+          {
+            "node": "Healthy?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Healthy?": {
+      "main": [
+        [
+          {
+            "node": "Build Digest",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Build Alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Digest": {
+      "main": [
+        [
+          {
+            "node": "Send Digest",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Alert": {
+      "main": [
+        [
+          {
+            "node": "Send Digest",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Error Handler": {
+      "main": [
+        [
+          {
+            "node": "Log Error Safely",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataErrorExecution": "all"
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": [
+    {
+      "name": "shieldflow"
+    },
+    {
+      "name": "digest"
+    }
+  ]
+}
