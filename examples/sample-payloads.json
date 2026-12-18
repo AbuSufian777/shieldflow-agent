@@ -1,1 +1,59 @@
-{"appointmentAgent":{"book":{"action":"book","durationMin":30,"name":"Example Patient","phone":"+8801XXXXXXXXX","service":"General consultation","start":"2026-12-20T10:00:00+06:00"},"cancel":{"action":"cancel","bookingId":"SF-EXAMPLE"},"invalid":{"action":"book","name":"Missing the rest on purpose"},"reschedule":{"action":"reschedule","bookingId":"SF-EXAMPLE","newStart":"2026-12-20T11:00:00+06:00"}},"scamLinkGuard":{"messengerMessage":{"entry":[{"messaging":[{"message":{"text":"Check this please https://www.google.com"},"sender":{"id":"PSID_PLACEHOLDER"}}]}]},"noLinkMessage":{"message":{"chat":{"id":123456789},"text":"Hello, can you help me?"}},"telegramMessage":{"message":{"chat":{"id":123456789},"text":"Is this real? https://bkash-bonus-free.example/verify?pin=1234"}}}}
+{
+    "appointmentAgent": {
+        "book": {
+            "action": "book",
+            "durationMin": 30,
+            "name": "Example Patient",
+            "phone": "+8801XXXXXXXXX",
+            "service": "General consultation",
+            "start": "2026-12-20T10:00:00+06:00"
+        },
+        "cancel": {
+            "action": "cancel",
+            "bookingId": "SF-EXAMPLE"
+        },
+        "invalid": {
+            "action": "book",
+            "name": "Missing the rest on purpose"
+        },
+        "reschedule": {
+            "action": "reschedule",
+            "bookingId": "SF-EXAMPLE",
+            "newStart": "2026-12-20T11:00:00+06:00"
+        }
+    },
+    "scamLinkGuard": {
+        "messengerMessage": {
+            "entry": [
+                {
+                    "messaging": [
+                        {
+                            "message": {
+                                "text": "Check this please https://www.google.com"
+                            },
+                            "sender": {
+                                "id": "PSID_PLACEHOLDER"
+                            }
+                        }
+                    ]
+                }
+            ]
+        },
+        "noLinkMessage": {
+            "message": {
+                "chat": {
+                    "id": 123456789
+                },
+                "text": "Hello, can you help me?"
+            }
+        },
+        "telegramMessage": {
+            "message": {
+                "chat": {
+                    "id": 123456789
+                },
+                "text": "Is this real? https://bkash-bonus-free.example/verify?pin=1234"
+            }
+        }
+    }
+}
