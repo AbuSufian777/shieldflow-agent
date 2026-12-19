@@ -3,6 +3,11 @@
 All notable changes to ShieldFlow Agent. Dates are Asia/Dhaka.
 
 ## Unreleased
+- Security hardening: `saveDataErrorExecution` set to `"none"` in all four workflows (failed executions no longer store message text, phone numbers, or form submissions); validator enforces it.
+- Security: workflow 01 verifies Meta `X-Hub-Signature-256` signatures (HMAC over the raw body, `META_APP_SECRET` from the n8n environment only, fails closed when unset); workflows 02/04 check an `X-Shieldflow-Token` header against `SHIELDFLOW_WEBHOOK_TOKEN` and reject mismatches once configured. Setup documented in `docs/setup.md` and `SECURITY.md`; placeholders only, no real secrets.
+- Security: booking IDs are now random (`crypto.randomUUID()` with a random fallback) instead of timestamp-derived, and cancel/reschedule require the booking phone number in addition to the ID, with a generic not-found reply.
+- Security: workflow 04 prefixes sheet-cell values starting with `=`, `+`, `-`, or `@` (including after spaces/tab/CR) with an apostrophe to stop spreadsheet formula injection.
+- Security: input-size caps in Code nodes (message text/links, booking and form fields), error messages truncated in workflows 01/02, and a no-secrets warning added to the feature-request template. Tests expanded to cover all of the above.
 - Cycle 3: workflow 04 form-to-sheet intake guard (validation, honeypot + spam score, duplicate guard, quarantine for human review, sheet-row payload with placeholder id).
 - Cycle 3: standalone `scripts/validate-workflows.js` for checking edited workflows before import or sharing.
 - Cycle 3: README support note (workflow name + steps to reproduce, never real tokens or personal data), four-workflow wording, diagram, and comparison table.

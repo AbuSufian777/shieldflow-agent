@@ -19,6 +19,7 @@ No credentials are included. Every token, webhook, and sender is a clearly marke
 Someone sends a suspicious link. ShieldFlow checks it before anyone clicks.
 
 - One normalised message shape for **Messenger and Telegram**, so the rest of the flow stays simple
+- **Messenger webhook authentication** — Meta's `X-Hub-Signature-256` HMAC header is verified against the raw body using `META_APP_SECRET` from your n8n environment (never hardcoded); unsigned or mismatched requests are rejected
 - **Rate limiting** (10 messages/minute per sender) and **deduplication** (the same link is checked once per 10 minutes) — less spam, less wasted work
 - A lightweight first-pass risk score inspired by [LinkShield BD](https://abusufian777.github.io/linkshield-bd/): non-HTTPS, raw IP addresses, link shorteners, brand look-alike domains (fake bKash/Nagad/Facebook and friends), urgent prize/OTP wording, hyphen-heavy domains
 - Clear verdicts with reasons, a link to the full LinkShield BD check, and **human handoff** on high-risk links
@@ -31,7 +32,8 @@ Booking, cancelling, and rescheduling in one tidy flow.
 
 - **Validation first** — incomplete requests, invalid or past start times, and unreasonable durations get a polite, specific reply instead of a broken booking
 - **Conflict check** before confirming, with the next *actually free* slots suggested when a slot is taken (each suggestion is checked against confirmed bookings)
-- **Confirmation** with a booking ID, a **1-hour reminder** payload, and working **cancel / reschedule** branches (reschedule re-checks conflicts too)
+- **Confirmation** with a random booking ID (`crypto.randomUUID()`, not guessable from the time), a **1-hour reminder** payload, and working **cancel / reschedule** branches that require the booking phone number as well as the ID (reschedule re-checks conflicts too)
+- **Webhook token check** — set `SHIELDFLOW_WEBHOOK_TOKEN` in your n8n environment and send it as `X-Shieldflow-Token`; mismatched requests are rejected
 - The same safe error handling as workflow 1
 
 The booking store uses n8n static data so it runs anywhere with zero setup. For production, swap that one node for Google Calendar or a database — the rest does not change.
@@ -54,7 +56,8 @@ A public form is an open door. This guard checks who is knocking before anything
 - **Validation first** — name, email, message length, and consent are checked before any storage
 - **Spam score** from a honeypot field, suspiciously fast submits, link flooding, urgent money/OTP wording, and repeated-character flooding
 - **Duplicate guard** — the same email and message within 10 minutes is held, using only a short fingerprint
-- Clean submissions become a ready sheet-row payload (`REPLACE_WITH_YOUR_SHEET_ID` placeholder); risky ones are **quarantined for human review** with no sheet row and no hint about which rule matched
+- Clean submissions become a ready sheet-row payload (`REPLACE_WITH_YOUR_SHEET_ID` placeholder) with **spreadsheet formula injection neutralised** (cells starting with `=`, `+`, `-`, or `@` are apostrophe-prefixed); risky ones are **quarantined for human review** with no sheet row and no hint about which rule matched
+- The same **`X-Shieldflow-Token`** webhook check as workflow 2, before anything is validated or stored
 - Same safe error handling; the acknowledgement node returns a clean `{to, text, quarantined}` payload for your own sender
 
 ## 🗺️ Diagram
@@ -86,7 +89,10 @@ Text version for screen readers: messages flow into the scam-link guard, booking
 - [x] Form intake guard with honeypot, spam score, duplicate check, and quarantine
 - [x] Standalone workflow validator (`scripts/validate-workflows.js`) for edited workflows
 - [x] Placeholders only — tests scan the whole repo for secrets
-- [x] Imports inactive; safe error logs with no message contents
+- [x] Webhook authentication: Meta signature verification (01), header token check (02/04), secrets from the environment only
+- [x] Random booking IDs; cancel/reschedule also require the booking phone number
+- [x] Spreadsheet formula-injection guard on sheet rows; input-size caps in Code nodes
+- [x] Imports inactive; safe error logs with no message contents; `saveDataErrorExecution: "none"` so failed executions store no personal data
 - [ ] Your own sender credentials wired in (only you can do this step)
 
 ## 📊 At a glance
@@ -121,8 +127,8 @@ The test validates all four workflow files (valid JSON, unique node names and ID
 
 ## 🔒 Privacy & safety
 
-- Placeholders only — never commit real tokens to a workflow file
-- Error logs contain the failure, never message contents or secrets
+- Placeholders only — never commit real tokens to a workflow file; webhook secrets (`META_APP_SECRET`, `SHIELDFLOW_WEBHOOK_TOKEN`) live in your n8n environment, see [`docs/setup.md`](docs/setup.md) and [`SECURITY.md`](SECURITY.md)
+- Error logs contain the failure (truncated), never message contents or secrets, and failed executions save no payload data (`saveDataErrorExecution: "none"`)
 - The risk score is a first pass, not a guarantee; the full check lives at [LinkShield BD](https://abusufian777.github.io/linkshield-bd/)
 
 ## 💬 Support
