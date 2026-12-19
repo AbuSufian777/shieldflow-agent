@@ -29,6 +29,11 @@ for (const file of files) {
 
   if (!wf.name) fail('missing workflow name');
   if (wf.active !== false) fail('must import inactive (active: false)');
+  // Privacy: failed executions must not save the payload (message text,
+  // phone numbers, form submissions) into n8n execution data.
+  if (!wf.settings || wf.settings.saveDataErrorExecution !== 'none') {
+    fail('settings.saveDataErrorExecution must be "none" so error executions do not store personal data');
+  }
   if (!Array.isArray(wf.nodes) || wf.nodes.length === 0) { fail('no nodes'); continue; }
   if (!wf.connections) fail('missing connections');
   if (!wf.settings || !wf.meta) fail('missing settings/meta for clean n8n import');
