@@ -18,3 +18,5 @@ jobs:
           node-version: 20
       - name: Validate workflows, payloads and secrets
         run: node tests/test.js
+      - name: Validate workflow files with the standalone validator
+        run: node scripts/validate-workflows.js
