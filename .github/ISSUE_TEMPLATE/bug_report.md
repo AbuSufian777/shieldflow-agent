@@ -4,7 +4,7 @@ about: Something in a workflow or the docs is broken
 labels: bug
 ---
 
-**Which workflow?** (01 guard / 02 appointment / 03 digest / docs)
+**Which workflow?** (01 guard / 02 appointment / 03 digest / 04 form intake / docs)
 
 **What happened?**
 
