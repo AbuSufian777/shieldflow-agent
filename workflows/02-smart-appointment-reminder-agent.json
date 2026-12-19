@@ -15,18 +15,18 @@
         240,
         400
       ],
-      "notes": "Placeholder endpoint. Payloads: book / cancel / reschedule. See examples/sample-payloads.json"
+      "notes": "Placeholder endpoint. Payloads: book / cancel / reschedule (cancel and reschedule need bookingId + phone). Send the X-Shieldflow-Token header once SHIELDFLOW_WEBHOOK_TOKEN is set. See examples/sample-payloads.json and docs/setup.md."
     },
     {
       "parameters": {
-        "jsCode": "// Validate before touching the booking store: known action, required\n// fields, a real future start time, and a sane duration.\nconst b = $input.first().json.body || $input.first().json;\nconst action = String(b.action || 'book').toLowerCase();\nconst errors = [];\nif (!['book', 'cancel', 'reschedule'].includes(action)) errors.push('action must be book, cancel or reschedule');\nif (action === 'book' && (!b.name || !b.phone || !b.service || !b.start)) errors.push('book needs name, phone, service, start');\nif (action !== 'book' && !b.bookingId) errors.push(action + ' needs bookingId');\nif (action === 'reschedule' && !b.newStart) errors.push('reschedule needs newStart');\nconst startValue = action === 'reschedule' ? b.newStart : b.start;\nif ((action === 'book' && b.start) || (action === 'reschedule' && b.newStart)) {\n  const startMs = new Date(startValue).getTime();\n  if (Number.isNaN(startMs)) errors.push('start time is not a valid date');\n  else if (startMs <= Date.now()) errors.push('start time must be in the future');\n}\nif (b.durationMin !== undefined) {\n  const mins = Number(b.durationMin);\n  if (!Number.isFinite(mins) || mins < 5 || mins > 480) errors.push('durationMin must be between 5 and 480');\n}\nreturn [{ json: { ...b, action, valid: errors.length === 0, errors } }];"
+        "jsCode": "// Validate before touching the booking store: known action, required\n// fields, field-size caps, a real future start time, a sane duration.\n// Cancel/reschedule need the bookingId AND the phone number used to\n// book, so a guessed or leaked ID alone cannot change a booking.\nconst raw = $input.first().json;\nconst b = (raw.body && typeof raw.body === 'object') ? raw.body : raw;\nconst action = String(b.action || 'book').toLowerCase().slice(0, 20);\nconst errors = [];\nif (!['book', 'cancel', 'reschedule'].includes(action)) errors.push('action must be book, cancel or reschedule');\nif (action === 'book' && (!b.name || !b.phone || !b.service || !b.start)) errors.push('book needs name, phone, service, start');\nif (action !== 'book' && (!b.bookingId || !b.phone)) errors.push(action + ' needs bookingId and phone');\nif (action === 'reschedule' && !b.newStart) errors.push('reschedule needs newStart');\n// Input-size caps: reject oversized fields instead of storing them.\nconst caps = { name: 80, phone: 32, service: 80, bookingId: 100, start: 64, newStart: 64 };\nfor (const [field, max] of Object.entries(caps)) {\n  if (b[field] !== undefined && String(b[field]).length > max) {\n    errors.push(field + ' is too long (max ' + max + ' characters)');\n  }\n}\nconst startValue = action === 'reschedule' ? b.newStart : b.start;\nif ((action === 'book' && b.start) || (action === 'reschedule' && b.newStart)) {\n  const startMs = new Date(startValue).getTime();\n  if (Number.isNaN(startMs)) errors.push('start time is not a valid date');\n  else if (startMs <= Date.now()) errors.push('start time must be in the future');\n}\nif (b.durationMin !== undefined) {\n  const mins = Number(b.durationMin);\n  if (!Number.isFinite(mins) || mins < 5 || mins > 480) errors.push('durationMin must be between 5 and 480');\n}\n// Only known fields go downstream; anything extra is dropped.\nreturn [{ json: {\n  action, name: b.name, phone: b.phone, service: b.service,\n  start: b.start, newStart: b.newStart, bookingId: b.bookingId,\n  durationMin: b.durationMin, valid: errors.length === 0, errors,\n} }];"
       },
       "id": "w2-02",
       "name": "Validate Request",
       "type": "n8n-nodes-base.code",
       "typeVersion": 1,
       "position": [
-        460,
+        900,
         400
       ]
     },
@@ -46,7 +46,7 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 1,
       "position": [
-        680,
+        1120,
         400
       ]
     },
@@ -92,20 +92,20 @@
       "type": "n8n-nodes-base.switch",
       "typeVersion": 1,
       "position": [
-        900,
+        1340,
         400
       ]
     },
     {
       "parameters": {
-        "jsCode": "// Placeholder store: swap static data for Google Calendar / a database in production.\nconst s=$getWorkflowStaticData('global');s.bookings=s.bookings||[];\nconst j=$input.first().json;const start=new Date(j.start).getTime();const mins=j.durationMin||30;const end=start+mins*60000;\nconst clash=s.bookings.find(x=>x.status==='confirmed'&&start<x.end&&end>x.start);\nreturn [{json:{...j,startMs:start,endMs:end,conflict:!!clash,clashId:clash?.id||null}}];"
+        "jsCode": "// Placeholder store: swap static data for Google Calendar / a database in production.\nconst s = $getWorkflowStaticData('global');\ns.bookings = s.bookings || [];\nconst j = $input.first().json;\nconst start = new Date(j.start).getTime();\nconst mins = j.durationMin || 30;\nconst end = start + mins * 60000;\nconst clash = s.bookings.find(x => x.status === 'confirmed' && start < x.end && end > x.start);\n// Only the yes/no answer goes downstream, never the other booking's id.\nreturn [{ json: { ...j, startMs: start, endMs: end, conflict: !!clash } }];"
       },
       "id": "w2-05",
       "name": "Conflict Check",
       "type": "n8n-nodes-base.code",
       "typeVersion": 1,
       "position": [
-        1120,
+        1560,
         240
       ]
     },
@@ -125,20 +125,20 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 1,
       "position": [
-        1340,
+        1780,
         240
       ]
     },
     {
       "parameters": {
-        "jsCode": "const s=$getWorkflowStaticData('global');const j=$input.first().json;\nconst booking={id:'SF-'+Date.now().toString(36).toUpperCase(),name:j.name,phone:j.phone,service:j.service,start:j.startMs,end:j.endMs,status:'confirmed'};\ns.bookings.push(booking);\n// Daily counter for workflow 03 (counts only, no personal data).\nconst _s=s;const _today=new Date().toISOString().slice(0,10);_s.dailyStats=_s.dailyStats||{};_s.dailyStats[_today]=_s.dailyStats[_today]||{};_s.dailyStats[_today].bookingsCreated=(_s.dailyStats[_today].bookingsCreated||0)+1;\nreturn [{json:{...j,booking,reply:'✅ Booked '+booking.id+': '+j.service+' at '+new Date(j.startMs).toLocaleString()+'. Reply CANCEL '+booking.id+' to cancel.'}}];"
+        "jsCode": "// Booking IDs are random (crypto.randomUUID), never derived from the\n// timestamp, so they cannot be guessed from when a booking was made.\nfunction newBookingId() {\n  const c = globalThis.crypto;\n  if (c && typeof c.randomUUID === 'function') return 'SF-' + c.randomUUID();\n  if (c && typeof c.getRandomValues === 'function') {\n    const bytes = c.getRandomValues(new Uint8Array(16));\n    bytes[6] = (bytes[6] & 0x0f) | 0x40;\n    bytes[8] = (bytes[8] & 0x3f) | 0x80;\n    const hex = [...bytes].map(x => x.toString(16).padStart(2, '0')).join('');\n    return 'SF-' + hex.slice(0, 8) + '-' + hex.slice(8, 12) + '-' + hex.slice(12, 16) + '-' + hex.slice(16, 20) + '-' + hex.slice(20);\n  }\n  // Last-resort fallback for runtimes without WebCrypto. It is still\n  // random, not timestamp-derived, but weaker: upgrade the runtime or\n  // enable crypto instead of relying on this path.\n  return 'SF-' + 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, ch => {\n    const r = Math.floor(Math.random() * 16);\n    const v = ch === 'x' ? r : (r & 0x3 | 0x8);\n    return v.toString(16);\n  });\n}\nconst s = $getWorkflowStaticData('global');\ns.bookings = s.bookings || [];\nconst j = $input.first().json;\n// Prune long-finished bookings so static data cannot grow forever.\nconst cutoff = Date.now() - 90 * 24 * 3600 * 1000;\ns.bookings = s.bookings.filter(x => x.end > cutoff);\nconst booking = { id: newBookingId(), name: j.name, phone: j.phone, service: j.service, start: j.startMs, end: j.endMs, status: 'confirmed' };\ns.bookings.push(booking);\n// Daily counter for workflow 03 (counts only, no personal data).\nconst _today = new Date().toISOString().slice(0, 10);\ns.dailyStats = s.dailyStats || {};\ns.dailyStats[_today] = s.dailyStats[_today] || {};\ns.dailyStats[_today].bookingsCreated = (s.dailyStats[_today].bookingsCreated || 0) + 1;\nreturn [{ json: { ...j, booking, reply: '✅ Booked ' + booking.id + ': ' + j.service + ' at ' + new Date(j.startMs).toLocaleString() + '. Keep this ID and your phone number: both are needed to cancel or reschedule.' } }];"
       },
       "id": "w2-07",
       "name": "Create Booking",
       "type": "n8n-nodes-base.code",
       "typeVersion": 1,
       "position": [
-        1560,
+        2000,
         160
       ]
     },
@@ -151,33 +151,33 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 1,
       "position": [
-        1560,
+        2000,
         320
       ]
     },
     {
       "parameters": {
-        "jsCode": "const s=$getWorkflowStaticData('global');s.bookings=s.bookings||[];\nconst j=$input.first().json;const b=s.bookings.find(x=>x.id===j.bookingId);\nif(!b)return [{json:{...j,reply:'Booking '+j.bookingId+' not found.'}}];\nb.status='cancelled';\n// Daily counter for workflow 03 (counts only, no personal data).\nconst _s=s;const _today=new Date().toISOString().slice(0,10);_s.dailyStats=_s.dailyStats||{};_s.dailyStats[_today]=_s.dailyStats[_today]||{};_s.dailyStats[_today].bookingsCancelled=(_s.dailyStats[_today].bookingsCancelled||0)+1;\nreturn [{json:{...j,booking:b,reply:'Cancelled '+b.id+'. The slot is free again.'}}];"
+        "jsCode": "// The bookingId alone is not enough: the phone number must also match\n// the one used to book. A mismatch gets the same generic reply as a\n// missing booking, so existence is never revealed.\nconst s = $getWorkflowStaticData('global');\ns.bookings = s.bookings || [];\nconst j = $input.first().json;\nconst normPhone = p => String(p || '').replace(/[\\s\\-()]/g, '').toUpperCase();\nconst b = s.bookings.find(x => x.id === j.bookingId && normPhone(x.phone) === normPhone(j.phone));\nif (!b) return [{ json: { ...j, reply: 'Booking not found. Check the booking ID and phone number and try again.' } }];\nif (b.status === 'cancelled') return [{ json: { ...j, booking: b, reply: 'Booking ' + b.id + ' is already cancelled.' } }];\nb.status = 'cancelled';\n// Daily counter for workflow 03 (counts only, no personal data).\nconst _today = new Date().toISOString().slice(0, 10);\ns.dailyStats = s.dailyStats || {};\ns.dailyStats[_today] = s.dailyStats[_today] || {};\ns.dailyStats[_today].bookingsCancelled = (s.dailyStats[_today].bookingsCancelled || 0) + 1;\nreturn [{ json: { ...j, booking: b, reply: 'Cancelled ' + b.id + '. The slot is free again.' } }];"
       },
       "id": "w2-09",
       "name": "Cancel Booking",
       "type": "n8n-nodes-base.code",
       "typeVersion": 1,
       "position": [
-        1120,
+        1560,
         440
       ]
     },
     {
       "parameters": {
-        "jsCode": "const s=$getWorkflowStaticData('global');s.bookings=s.bookings||[];\nconst j=$input.first().json;const b=s.bookings.find(x=>x.id===j.bookingId&&x.status==='confirmed');\nif(!b)return [{json:{...j,reply:'Booking '+j.bookingId+' not found or already cancelled.'}}];\nconst start=new Date(j.newStart).getTime();const end=start+(b.end-b.start);\nconst clash=s.bookings.find(x=>x.id!==b.id&&x.status==='confirmed'&&start<x.end&&end>x.start);\nif(clash)return [{json:{...j,reply:'New slot clashes with '+clash.id+'. Pick another time.'}}];\nb.start=start;b.end=end;\nreturn [{json:{...j,booking:b,reply:'✅ Rescheduled '+b.id+' to '+new Date(start).toLocaleString()+'.'}}];"
+        "jsCode": "// Like cancel, reschedule needs bookingId + matching phone number.\nconst s = $getWorkflowStaticData('global');\ns.bookings = s.bookings || [];\nconst j = $input.first().json;\nconst normPhone = p => String(p || '').replace(/[\\s\\-()]/g, '').toUpperCase();\nconst b = s.bookings.find(x => x.id === j.bookingId && x.status === 'confirmed' && normPhone(x.phone) === normPhone(j.phone));\nif (!b) return [{ json: { ...j, reply: 'Booking not found. Check the booking ID and phone number and try again.' } }];\nconst start = new Date(j.newStart).getTime();\nconst end = start + (b.end - b.start);\nconst clash = s.bookings.find(x => x.id !== b.id && x.status === 'confirmed' && start < x.end && end > x.start);\n// Never reveal the other booking's id in the reply.\nif (clash) return [{ json: { ...j, reply: 'New slot clashes with an existing booking. Pick another time.' } }];\nb.start = start;\nb.end = end;\nreturn [{ json: { ...j, booking: b, reply: '✅ Rescheduled ' + b.id + ' to ' + new Date(start).toLocaleString() + '.' } }];"
       },
       "id": "w2-10",
       "name": "Reschedule Booking",
       "type": "n8n-nodes-base.code",
       "typeVersion": 1,
       "position": [
-        1120,
+        1560,
         600
       ]
     },
@@ -190,7 +190,7 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 1,
       "position": [
-        1780,
+        2220,
         160
       ]
     },
@@ -203,7 +203,7 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 1,
       "position": [
-        2000,
+        2440,
         320
       ]
     },
@@ -216,7 +216,7 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 1,
       "position": [
-        900,
+        1340,
         640
       ]
     },
@@ -233,7 +233,7 @@
     },
     {
       "parameters": {
-        "jsCode": "const e=$input.first().json;\nreturn [{json:{at:new Date().toISOString(),workflow:e.workflow?.name||'shieldflow',error:e.execution?.error?.message||'unknown'}}];"
+        "jsCode": "// Log the failure, never the booking details or any token.\n// The error text is truncated so a huge upstream error cannot flood logs.\nconst e = $input.first().json;\nreturn [{ json: { at: new Date().toISOString(), workflow: e.workflow?.name || 'shieldflow', error: String(e.execution?.error?.message || 'unknown').slice(0, 200) } }];"
       },
       "id": "w2-15",
       "name": "Log Error Safely",
@@ -243,6 +243,53 @@
         460,
         820
       ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Webhook token check (placeholder setup: see docs/setup.md).\n// Set SHIELDFLOW_WEBHOOK_TOKEN in your n8n environment (never in this\n// file) and send it as the X-Shieldflow-Token header on every booking\n// request. If a token is configured, a missing or mismatched header is\n// rejected. If no token is configured yet, the request passes with\n// authConfigured: false so you can test locally: set the token before\n// exposing this webhook publicly.\nconst input = $input.first().json;\nconst headers = input.headers || {};\nconst sent = String(headers['x-shieldflow-token'] || headers['X-Shieldflow-Token'] || '');\nconst expected = String((typeof $env !== 'undefined' && $env.SHIELDFLOW_WEBHOOK_TOKEN) || '');\nconst configured = expected.length > 0 && !expected.startsWith('REPLACE_');\nfunction sameSecret(a, b) {\n  if (a.length !== b.length) return false;\n  let diff = 0;\n  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);\n  return diff === 0;\n}\nconst tokenValid = !configured || sameSecret(sent, expected);\n// Never pass the header or token values downstream.\nconst { headers: _headers, ...rest } = input;\nreturn [{ json: { ...rest, tokenValid, authConfigured: configured } }];"
+      },
+      "id": "w2-16",
+      "name": "Verify Webhook Token",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 1,
+      "position": [
+        460,
+        400
+      ],
+      "notes": "Set SHIELDFLOW_WEBHOOK_TOKEN in the n8n environment; send it as X-Shieldflow-Token. See docs/setup.md."
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "boolean": [
+            {
+              "value1": "={{$json.tokenValid}}",
+              "value2": true
+            }
+          ]
+        }
+      },
+      "id": "w2-17",
+      "name": "Token Valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [
+        680,
+        400
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Token check failed: stop here with a generic reply that does not\n// reveal whether any booking exists.\nreturn [{ json: { to: null, reply: 'Sorry, that request could not be verified.', reminderAt: null, rejected: true } }];"
+      },
+      "id": "w2-18",
+      "name": "Reject Unauthorized Request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 1,
+      "position": [
+        900,
+        600
+      ]
     }
   ],
   "connections": {
@@ -250,7 +297,7 @@
       "main": [
         [
           {
-            "node": "Validate Request",
+            "node": "Verify Webhook Token",
             "type": "main",
             "index": 0
           }
@@ -416,12 +463,52 @@
           }
         ]
       ]
+    },
+    "Verify Webhook Token": {
+      "main": [
+        [
+          {
+            "node": "Token Valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Token Valid?": {
+      "main": [
+        [
+          {
+            "node": "Validate Request",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Reject Unauthorized Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Reject Unauthorized Request": {
+      "main": [
+        [
+          {
+            "node": "Send Confirmation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
     }
   },
   "active": false,
   "settings": {
     "executionOrder": "v1",
-    "saveDataErrorExecution": "all"
+    "saveDataErrorExecution": "none"
   },
   "pinData": {},
   "meta": {

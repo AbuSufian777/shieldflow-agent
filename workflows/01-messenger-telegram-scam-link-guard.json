@@ -5,7 +5,10 @@
       "parameters": {
         "httpMethod": "POST",
         "path": "shieldflow-messenger",
-        "responseMode": "responseNode"
+        "responseMode": "responseNode",
+        "options": {
+          "rawBody": true
+        }
       },
       "id": "w1-01",
       "name": "Messenger Webhook",
@@ -15,7 +18,7 @@
         240,
         300
       ],
-      "notes": "Placeholder: point your Meta app webhook here. Verify token in Meta dashboard."
+      "notes": "Placeholder: point your Meta app webhook here. Set META_APP_SECRET in the n8n environment so Verify Meta Signature can check X-Hub-Signature-256. Never paste the app secret into this file. See docs/setup.md."
     },
     {
       "parameters": {
@@ -35,14 +38,14 @@
     },
     {
       "parameters": {
-        "jsCode": "// One shape for both channels, so the rest stays simple.\nconst b=$input.first().json;\nconst text=b.message?.text||b.entry?.[0]?.messaging?.[0]?.message?.text||'';\nconst sender=String(b.message?.chat?.id||b.entry?.[0]?.messaging?.[0]?.sender?.id||'unknown');\nconst channel=b.message?.chat?'telegram':'messenger';\nconst links=(text.match(/https?:\\/\\/[^\\s]+/gi)||[]).map(u=>u.replace(/[),.]+$/,''));\nreturn [{json:{channel,sender,text,links,receivedAt:new Date().toISOString()}}];"
+        "jsCode": "// One shape for both channels, so the rest stays simple.\n// Input caps: oversized text, sender ids and link lists are truncated\n// here so nothing downstream has to handle unbounded input.\nconst b = $input.first().json;\nconst rawText = b.message?.text || b.entry?.[0]?.messaging?.[0]?.message?.text || '';\nconst text = String(rawText).slice(0, 4000);\nconst sender = String(b.message?.chat?.id || b.entry?.[0]?.messaging?.[0]?.sender?.id || 'unknown').slice(0, 64);\nconst channel = b.message?.chat ? 'telegram' : 'messenger';\nconst links = (text.match(/https?:\\/\\/[^\\s]+/gi) || [])\n  .slice(0, 10)\n  .map(u => u.replace(/[),.]+$/, '').slice(0, 2048));\nreturn [{ json: { channel, sender, text, links, receivedAt: new Date().toISOString() } }];"
       },
       "id": "w1-03",
       "name": "Normalize Message",
       "type": "n8n-nodes-base.code",
       "typeVersion": 1,
       "position": [
-        460,
+        900,
         400
       ]
     },
@@ -55,7 +58,7 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 1,
       "position": [
-        680,
+        1120,
         400
       ]
     },
@@ -75,7 +78,7 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 1,
       "position": [
-        900,
+        1340,
         400
       ]
     },
@@ -96,20 +99,20 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 1,
       "position": [
-        1120,
+        1560,
         300
       ]
     },
     {
       "parameters": {
-        "jsCode": "// Lightweight first pass inspired by LinkShield BD signals.\n// For the full check, send the user to https://abusufian777.github.io/linkshield-bd/\nconst brands=['bkash','nagad','rocket','facebook','google','whatsapp','telegram'];\nconst shorteners=['bit.ly','tinyurl.com','t.co','qrco.de','genqrco.de'];\nfunction score(raw){let s=0;const reasons=[];let u;try{u=new URL(raw)}catch{return{url:raw,score:80,verdict:'high',reasons:['not a valid URL']}}\nconst host=u.hostname.toLowerCase();\nif(u.protocol!=='https:'){s+=25;reasons.push('not HTTPS')}\nif(/^\\d+\\.\\d+\\.\\d+\\.\\d+$/.test(host)){s+=35;reasons.push('raw IP address')}\nif(shorteners.some(d=>host===d||host.endsWith('.'+d))){s+=30;reasons.push('shortened link hides destination')}\nfor(const b of brands){if(host.includes(b)&&!host.endsWith(b+'.com')&&!host.endsWith(b+'.com.bd')){s+=45;reasons.push('looks like '+b+' but is not its real domain')}}\nif(/free|bonus|prize|winner|otp|verify-now/i.test(raw)){s+=25;reasons.push('urgent prize/OTP wording')}\nif((host.match(/-/g)||[]).length>=2){s+=15;reasons.push('many hyphens in domain')}\ns=Math.min(100,s);return{url:raw,score:s,verdict:s>=60?'high':s>=30?'caution':'okay',reasons}}\nconst j=$input.first().json;const results=j.links.map(score);\nconst worst=results.reduce((a,r)=>r.score>a.score?r:a,results[0]);\n// Daily counter for workflow 03 (counts only, no personal data).\nconst _s=$getWorkflowStaticData('global');const _today=new Date().toISOString().slice(0,10);_s.dailyStats=_s.dailyStats||{};_s.dailyStats[_today]=_s.dailyStats[_today]||{};_s.dailyStats[_today].linksChecked=(_s.dailyStats[_today].linksChecked||0)+results.length;\nreturn [{json:{...j,results,worst}}];"
+        "jsCode": "// Lightweight first pass inspired by LinkShield BD signals.\n// For the full check, send the user to https://abusufian777.github.io/linkshield-bd/\nconst brands = ['bkash', 'nagad', 'rocket', 'facebook', 'google', 'whatsapp', 'telegram'];\nconst shorteners = ['bit.ly', 'tinyurl.com', 't.co', 'qrco.de', 'genqrco.de'];\nfunction score(input) {\n  const raw = String(input).slice(0, 2048);\n  let s = 0;\n  const reasons = [];\n  let u;\n  try { u = new URL(raw); } catch { return { url: raw, score: 80, verdict: 'high', reasons: ['not a valid URL'] }; }\n  const host = u.hostname.toLowerCase();\n  if (u.protocol !== 'https:') { s += 25; reasons.push('not HTTPS'); }\n  if (/^\\d+\\.\\d+\\.\\d+\\.\\d+$/.test(host)) { s += 35; reasons.push('raw IP address'); }\n  if (shorteners.some(d => host === d || host.endsWith('.' + d))) { s += 30; reasons.push('shortened link hides destination'); }\n  for (const b of brands) {\n    if (host.includes(b) && !host.endsWith(b + '.com') && !host.endsWith(b + '.com.bd')) {\n      s += 45; reasons.push('looks like ' + b + ' but is not its real domain');\n    }\n  }\n  if (/free|bonus|prize|winner|otp|verify-now/i.test(raw)) { s += 25; reasons.push('urgent prize/OTP wording'); }\n  if ((host.match(/-/g) || []).length >= 2) { s += 15; reasons.push('many hyphens in domain'); }\n  s = Math.min(100, s);\n  return { url: raw, score: s, verdict: s >= 60 ? 'high' : s >= 30 ? 'caution' : 'okay', reasons };\n}\nconst j = $input.first().json;\nconst links = (Array.isArray(j.links) ? j.links : []).slice(0, 10);\nconst results = links.map(score);\nconst worst = results.length\n  ? results.reduce((a, r) => r.score > a.score ? r : a, results[0])\n  : { url: '', score: 0, verdict: 'okay', reasons: [] };\n// Daily counter for workflow 03 (counts only, no personal data).\nconst _s = $getWorkflowStaticData('global');\nconst _today = new Date().toISOString().slice(0, 10);\n_s.dailyStats = _s.dailyStats || {};\n_s.dailyStats[_today] = _s.dailyStats[_today] || {};\n_s.dailyStats[_today].linksChecked = (_s.dailyStats[_today].linksChecked || 0) + results.length;\nreturn [{ json: { ...j, links, results, worst } }];"
       },
       "id": "w1-07",
       "name": "LinkShield Risk Check",
       "type": "n8n-nodes-base.code",
       "typeVersion": 1,
       "position": [
-        1340,
+        1780,
         300
       ]
     },
@@ -130,7 +133,7 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 1,
       "position": [
-        1560,
+        2000,
         300
       ]
     },
@@ -143,7 +146,7 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 1,
       "position": [
-        1780,
+        2220,
         200
       ]
     },
@@ -156,7 +159,7 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 1,
       "position": [
-        1780,
+        2220,
         400
       ]
     },
@@ -169,7 +172,7 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 1,
       "position": [
-        1340,
+        1780,
         520
       ]
     },
@@ -182,7 +185,7 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 1,
       "position": [
-        1120,
+        1560,
         520
       ]
     },
@@ -195,7 +198,7 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 1,
       "position": [
-        2000,
+        2440,
         320
       ]
     },
@@ -213,7 +216,7 @@
     },
     {
       "parameters": {
-        "jsCode": "// Log the failure, never the user's message or any token.\nconst e=$input.first().json;\nreturn [{json:{at:new Date().toISOString(),workflow:e.workflow?.name||'shieldflow',error:e.execution?.error?.message||'unknown'}}];"
+        "jsCode": "// Log the failure, never the user's message or any token.\n// The error text is truncated so a huge upstream error cannot flood logs.\nconst e = $input.first().json;\nreturn [{ json: { at: new Date().toISOString(), workflow: e.workflow?.name || 'shieldflow', error: String(e.execution?.error?.message || 'unknown').slice(0, 200) } }];"
       },
       "id": "w1-15",
       "name": "Log Error Safely",
@@ -223,6 +226,53 @@
         460,
         760
       ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Meta webhook authentication: X-Hub-Signature-256.\n// REQUIRED before activating the Messenger path (see docs/setup.md):\n// set META_APP_SECRET in your n8n environment to your Meta app secret.\n// Never paste the real secret into this workflow file. The HMAC check\n// needs Node's crypto module, so self-hosted n8n also needs\n// NODE_FUNCTION_ALLOW_BUILTIN=crypto. Requests are rejected (fail\n// closed) when the secret is missing, crypto is unavailable, the\n// header is missing, the payload is oversized, or the signature does\n// not match. The Telegram Trigger path does not pass through here; it\n// uses your Telegram bot credential instead.\nconst input = $input.first().json;\nconst headers = input.headers || {};\nconst header = String(headers['x-hub-signature-256'] || headers['X-Hub-Signature-256'] || '');\nconst secret = String((typeof $env !== 'undefined' && $env.META_APP_SECRET) || '');\nconst configured = secret.length > 0 && !secret.startsWith('REPLACE_');\n// Meta signs the exact raw request body, so the Messenger Webhook node\n// keeps the raw body. Without it we fall back to the parsed body, which\n// may not match byte-for-byte: keep the rawBody option on.\nconst rawBody = typeof input.rawBody === 'string' ? input.rawBody\n  : typeof input.body === 'string' ? input.body\n  : JSON.stringify(input.body || {});\nlet signatureValid = false;\nlet authError = null;\nif (!configured) authError = 'META_APP_SECRET is not set';\nelse if (rawBody.length > 65536) authError = 'payload too large';\nelse if (!header.startsWith('sha256=')) authError = 'missing X-Hub-Signature-256 header';\nelse {\n  try {\n    const crypto = require('crypto');\n    const expected = 'sha256=' + crypto.createHmac('sha256', secret).update(rawBody, 'utf8').digest('hex');\n    let diff = expected.length === header.length ? 0 : 1;\n    for (let i = 0; i < Math.min(expected.length, header.length); i++) {\n      diff |= expected.charCodeAt(i) ^ header.charCodeAt(i);\n    }\n    signatureValid = diff === 0;\n    if (!signatureValid) authError = 'signature mismatch';\n  } catch (e) {\n    authError = 'crypto module unavailable: set NODE_FUNCTION_ALLOW_BUILTIN=crypto';\n  }\n}\nlet body = input.body;\nif (body === undefined || typeof body === 'string') {\n  try { body = JSON.parse(rawBody); } catch (e) { body = {}; }\n}\n// Pass the parsed Messenger payload onward, never headers or the secret.\nreturn [{ json: { ...(body && typeof body === 'object' ? body : {}), signatureValid, authConfigured: configured, authError } }];"
+      },
+      "id": "w1-16",
+      "name": "Verify Meta Signature",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 1,
+      "position": [
+        460,
+        300
+      ],
+      "notes": "Set META_APP_SECRET in the n8n environment (never in this file). See docs/setup.md."
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "boolean": [
+            {
+              "value1": "={{$json.signatureValid}}",
+              "value2": true
+            }
+          ]
+        }
+      },
+      "id": "w1-17",
+      "name": "Signature Valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [
+        680,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Unverified Messenger requests stop here. The reply does not say\n// which check failed, and no message content is processed.\nreturn [{ json: { channel: 'messenger', sender: 'unknown', reply: 'Sorry, that request could not be verified.', handoff: false, rejected: true } }];"
+      },
+      "id": "w1-18",
+      "name": "Reject Unverified Request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 1,
+      "position": [
+        900,
+        160
+      ]
     }
   ],
   "connections": {
@@ -230,7 +280,7 @@
       "main": [
         [
           {
-            "node": "Normalize Message",
+            "node": "Verify Meta Signature",
             "type": "main",
             "index": 0
           }
@@ -389,12 +439,52 @@
           }
         ]
       ]
+    },
+    "Verify Meta Signature": {
+      "main": [
+        [
+          {
+            "node": "Signature Valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Signature Valid?": {
+      "main": [
+        [
+          {
+            "node": "Normalize Message",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Reject Unverified Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Reject Unverified Request": {
+      "main": [
+        [
+          {
+            "node": "Send Reply (channel router)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
     }
   },
   "active": false,
   "settings": {
     "executionOrder": "v1",
-    "saveDataErrorExecution": "all"
+    "saveDataErrorExecution": "none"
   },
   "pinData": {},
   "meta": {

@@ -15,31 +15,32 @@
       "position": [
         240,
         400
-      ]
+      ],
+      "notes": "Placeholder endpoint. Send the X-Shieldflow-Token header once SHIELDFLOW_WEBHOOK_TOKEN is set. See docs/setup.md."
     },
     {
       "parameters": {
-        "jsCode": "// Validate before anything is stored. Incomplete or oversized\n// submissions get a polite reply and never reach the sheet.\nconst d = $input.first().json.body || $input.first().json;\nconst problems = [];\nconst name = String(d.name || '').trim();\nconst email = String(d.email || '').trim().toLowerCase();\nconst message = String(d.message || '').trim();\nif (name.length < 2 || name.length > 80) problems.push('name must be 2-80 characters');\nif (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email)) problems.push('a valid email is required');\nif (message.length < 10 || message.length > 2000) problems.push('message must be 10-2000 characters');\nif (d.consent !== true) problems.push('consent must be true');\nreturn [{ json: {\n  name, email, message,\n  category: String(d.category || 'general').slice(0, 40),\n  // Honeypot + timing fields are passed through for the spam check.\n  honeypot: String(d.website || ''),\n  submittedInSeconds: Number(d.submittedInSeconds || 0),\n  valid: problems.length === 0, problems,\n} }];"
+        "jsCode": "// Validate before anything is stored. Incomplete or oversized\n// submissions get a polite reply and never reach the sheet.\nconst raw = $input.first().json;\nconst d = (raw.body && typeof raw.body === 'object') ? raw.body : raw;\nconst problems = [];\nconst name = String(d.name || '').trim();\nconst email = String(d.email || '').trim().toLowerCase();\nconst message = String(d.message || '').trim();\nif (name.length < 2 || name.length > 80) problems.push('name must be 2-80 characters');\nif (email.length > 254 || !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email)) problems.push('a valid email is required');\nif (message.length < 10 || message.length > 2000) problems.push('message must be 10-2000 characters');\nif (d.consent !== true) problems.push('consent must be true');\nconst seconds = Number(d.submittedInSeconds || 0);\nreturn [{ json: {\n  name, email, message,\n  category: String(d.category || 'general').slice(0, 40),\n  // Honeypot + timing fields are passed through for the spam check.\n  honeypot: String(d.website || '').slice(0, 200),\n  submittedInSeconds: Number.isFinite(seconds) ? Math.min(Math.max(seconds, 0), 86400) : 0,\n  valid: problems.length === 0, problems,\n} }];"
       },
       "id": "4bcc7440-02f3-4b7c-afc7-e0a7cc140014",
       "name": "Validate Submission",
       "type": "n8n-nodes-base.code",
       "typeVersion": 1,
       "position": [
-        460,
+        900,
         400
       ]
     },
     {
       "parameters": {
-        "jsCode": "// Lightweight spam + duplicate check. A high score quarantines the\n// submission for human review instead of writing it to the sheet.\nconst d = $input.first().json;\nlet score = 0;\nconst reasons = [];\nif (!d.valid) { score += 100; reasons.push(...d.problems); }\nif (d.honeypot) { score += 100; reasons.push('honeypot field was filled'); }\nif (d.submittedInSeconds > 0 && d.submittedInSeconds < 3) { score += 40; reasons.push('submitted suspiciously fast'); }\nconst links = (d.message.match(/https?:\\/\\//gi) || []).length;\nif (links > 2) { score += 50; reasons.push('too many links: ' + links); }\nif (links > 0 && /(free money|prize|otp|verify your account|double your)/i.test(d.message)) {\n  score += 50; reasons.push('link with urgent money/OTP wording');\n}\nif (/(.)\\1{9,}/.test(d.message)) { score += 20; reasons.push('repeated-character flooding'); }\n// Duplicate guard: same email + same message start within 10 minutes.\n// Only a short fingerprint is kept, never the full message.\nconst store = $getWorkflowStaticData('global');\nstore.intakeSeen = store.intakeSeen || {};\nconst now = Date.now();\n// Store only a hashed fingerprint — never the email or message text.\nconst rawKey = d.email + '|' + d.message.slice(0, 60).toLowerCase();\nlet hash = 5381;\nfor (let i = 0; i < rawKey.length; i++) hash = ((hash << 5) + hash + rawKey.charCodeAt(i)) >>> 0;\nconst key = 'fp-' + hash.toString(36);\nif (store.intakeSeen[key] && now - store.intakeSeen[key] < 10 * 60 * 1000) {\n  score += 60; reasons.push('duplicate submission within 10 minutes');\n}\nstore.intakeSeen[key] = now;\nfor (const k of Object.keys(store.intakeSeen)) {\n  if (now - store.intakeSeen[k] > 60 * 60 * 1000) delete store.intakeSeen[k];\n}\nreturn [{ json: { ...d, spamScore: score, reasons, accepted: score < 50 } }];"
+        "jsCode": "// Lightweight spam + duplicate check. A high score quarantines the\n// submission for human review instead of writing it to the sheet.\nconst d = $input.first().json;\nconst message = String(d.message || '');\nlet score = 0;\nconst reasons = [];\nif (!d.valid) { score += 100; reasons.push(...(d.problems || [])); }\nif (d.honeypot) { score += 100; reasons.push('honeypot field was filled'); }\nif (d.submittedInSeconds > 0 && d.submittedInSeconds < 3) { score += 40; reasons.push('submitted suspiciously fast'); }\nconst links = (message.match(/https?:\\/\\//gi) || []).length;\nif (links > 2) { score += 50; reasons.push('too many links: ' + links); }\nif (links > 0 && /(free money|prize|otp|verify your account|double your)/i.test(message)) {\n  score += 50; reasons.push('link with urgent money/OTP wording');\n}\nif (/(.)\\1{9,}/.test(message)) { score += 20; reasons.push('repeated-character flooding'); }\n// Duplicate guard: same email + same message start within 10 minutes.\n// Only a short fingerprint is kept, never the full message.\nconst store = $getWorkflowStaticData('global');\nstore.intakeSeen = store.intakeSeen || {};\nconst now = Date.now();\n// Store only a hashed fingerprint — never the email or message text.\nconst rawKey = d.email + '|' + message.slice(0, 60).toLowerCase();\nlet hash = 5381;\nfor (let i = 0; i < rawKey.length; i++) hash = ((hash << 5) + hash + rawKey.charCodeAt(i)) >>> 0;\nconst key = 'fp-' + hash.toString(36);\nif (store.intakeSeen[key] && now - store.intakeSeen[key] < 10 * 60 * 1000) {\n  score += 60; reasons.push('duplicate submission within 10 minutes');\n}\nstore.intakeSeen[key] = now;\nfor (const k of Object.keys(store.intakeSeen)) {\n  if (now - store.intakeSeen[k] > 60 * 60 * 1000) delete store.intakeSeen[k];\n}\nreturn [{ json: { ...d, spamScore: score, reasons, accepted: score < 50 } }];"
       },
       "id": "eb0a4fc3-6177-4542-85a8-338411803287",
       "name": "Spam + Duplicate Check",
       "type": "n8n-nodes-base.code",
       "typeVersion": 1,
       "position": [
-        680,
+        1120,
         400
       ]
     },
@@ -59,20 +60,20 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 1,
       "position": [
-        900,
+        1340,
         400
       ]
     },
     {
       "parameters": {
-        "jsCode": "// Returns a clean sheet-row payload. Wire this to your own Google\n// Sheets / database node with your own credentials. Nothing is\n// written by this node itself, and the sheet id is a placeholder.\nconst d = $input.first().json;\nreturn [{ json: {\n  sheetId: 'REPLACE_WITH_YOUR_SHEET_ID',\n  row: {\n    receivedAt: new Date().toISOString(),\n    name: d.name, email: d.email, category: d.category,\n    message: d.message, spamScore: d.spamScore,\n  },\n  to: d.email,\n  text: 'Thanks, ' + d.name + '. Your message was received and will be reviewed soon.',\n  quarantined: false,\n} }];"
+        "jsCode": "// Returns a clean sheet-row payload. Wire this to your own Google\n// Sheets / database node with your own credentials. Nothing is\n// written by this node itself, and the sheet id is a placeholder.\n// Spreadsheet formula injection guard: a cell starting with =, +, -\n// or @ (optionally after spaces, a tab or a carriage return, which\n// sheets may trim) would be executed as a formula when the sheet is\n// opened. Prefix such values with an apostrophe so they stay text.\nfunction safeCell(value) {\n  const text = String(value === undefined || value === null ? '' : value);\n  return /^\\s*[=+\\-@\\t\\r]/.test(text) ? \"'\" + text : text;\n}\nconst d = $input.first().json;\nreturn [{ json: {\n  sheetId: 'REPLACE_WITH_YOUR_SHEET_ID',\n  row: {\n    receivedAt: new Date().toISOString(),\n    name: safeCell(d.name), email: safeCell(d.email),\n    category: safeCell(d.category), message: safeCell(d.message),\n    spamScore: d.spamScore,\n  },\n  to: d.email,\n  text: 'Thanks, ' + d.name + '. Your message was received and will be reviewed soon.',\n  quarantined: false,\n} }];"
       },
       "id": "851fa716-7239-4cfb-bb3a-749f2008fac3",
       "name": "Prepare Sheet Row",
       "type": "n8n-nodes-base.code",
       "typeVersion": 1,
       "position": [
-        1120,
+        1560,
         240
       ]
     },
@@ -85,7 +86,7 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 1,
       "position": [
-        1120,
+        1560,
         560
       ]
     },
@@ -98,7 +99,7 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 1,
       "position": [
-        1340,
+        1780,
         400
       ]
     },
@@ -125,6 +126,53 @@
         460,
         820
       ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Webhook token check (placeholder setup: see docs/setup.md).\n// Set SHIELDFLOW_WEBHOOK_TOKEN in your n8n environment (never in this\n// file) and send it as the X-Shieldflow-Token header on every form\n// request. If a token is configured, a missing or mismatched header is\n// rejected. If no token is configured yet, the request passes with\n// authConfigured: false so you can test locally: set the token before\n// exposing this webhook publicly.\nconst input = $input.first().json;\nconst headers = input.headers || {};\nconst sent = String(headers['x-shieldflow-token'] || headers['X-Shieldflow-Token'] || '');\nconst expected = String((typeof $env !== 'undefined' && $env.SHIELDFLOW_WEBHOOK_TOKEN) || '');\nconst configured = expected.length > 0 && !expected.startsWith('REPLACE_');\nfunction sameSecret(a, b) {\n  if (a.length !== b.length) return false;\n  let diff = 0;\n  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);\n  return diff === 0;\n}\nconst tokenValid = !configured || sameSecret(sent, expected);\n// Never pass the header or token values downstream.\nconst { headers: _headers, ...rest } = input;\nreturn [{ json: { ...rest, tokenValid, authConfigured: configured } }];"
+      },
+      "id": "w4-10",
+      "name": "Verify Webhook Token",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 1,
+      "position": [
+        460,
+        400
+      ],
+      "notes": "Set SHIELDFLOW_WEBHOOK_TOKEN in the n8n environment; send it as X-Shieldflow-Token. See docs/setup.md."
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "boolean": [
+            {
+              "value1": "={{$json.tokenValid}}",
+              "value2": true
+            }
+          ]
+        }
+      },
+      "id": "w4-11",
+      "name": "Token Valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [
+        680,
+        400
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Token check failed: no sheet row, no quarantine entry, and a\n// generic reply that does not reveal which check failed.\nreturn [{ json: { to: 'REPLACE_WITH_YOUR_CHAT_ID', text: 'Sorry, that submission could not be verified.', quarantined: true, rejected: true } }];"
+      },
+      "id": "w4-12",
+      "name": "Reject Unauthorized Submission",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 1,
+      "position": [
+        900,
+        600
+      ]
     }
   ],
   "connections": {
@@ -132,7 +180,7 @@
       "main": [
         [
           {
-            "node": "Validate Submission",
+            "node": "Verify Webhook Token",
             "type": "main",
             "index": 0
           }
@@ -211,12 +259,52 @@
           }
         ]
       ]
+    },
+    "Verify Webhook Token": {
+      "main": [
+        [
+          {
+            "node": "Token Valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Token Valid?": {
+      "main": [
+        [
+          {
+            "node": "Validate Submission",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Reject Unauthorized Submission",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Reject Unauthorized Submission": {
+      "main": [
+        [
+          {
+            "node": "Send Acknowledgement",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
     }
   },
   "active": false,
   "settings": {
     "executionOrder": "v1",
-    "saveDataErrorExecution": "all"
+    "saveDataErrorExecution": "none"
   },
   "pinData": {},
   "meta": {
