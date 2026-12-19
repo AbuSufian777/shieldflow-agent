@@ -16,6 +16,7 @@ Thanks for helping make these workflows safer and calmer to run.
 
    ```bash
    node tests/test.js
+   node scripts/validate-workflows.js
    ```
 
    They check JSON validity, unique node names/IDs, connection integrity, branch counts, Code-node syntax, sample payloads, and secrets across the whole repo.
@@ -28,3 +29,4 @@ Thanks for helping make these workflows safer and calmer to run.
 - Google Calendar / database versions of the booking store nodes
 - More languages for verdict and confirmation messages
 - Extra risk signals with clear, honest wording
+- A shared counter store (sheet/database) so workflow 03 can read real totals from workflows 01, 02, and 04

@@ -1,6 +1,6 @@
 # Security Policy
 
-ShieldFlow Agent is a pair of n8n workflow templates. It ships with **no credentials** — every token and webhook is a placeholder for your own accounts.
+ShieldFlow Agent is a set of four n8n workflow templates. It ships with **no credentials** — every token and webhook is a placeholder for your own accounts.
 
 ## Reporting a vulnerability
 
@@ -19,3 +19,4 @@ You should get a reply within a few days. Fixes land in the workflow JSON and th
 - Review error logs before sharing them; they must never contain message text or tokens.
 - Treat the link risk score as a first pass, not a guarantee. High-risk items need a human (`handoff: true`).
 - Replace the static-data booking store with a calendar or database before real patient/customer use, and handle personal data under your local privacy rules.
+- Form submissions quarantined by workflow 04 still contain personal data — review and delete them promptly, and never paste them into a public issue.
