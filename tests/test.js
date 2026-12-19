@@ -2,6 +2,7 @@
 const fs = require('fs');
 const vm = require('vm');
 const path = require('path');
+const nodeCrypto = require('crypto');
 
 const root = path.join(__dirname, '..');
 let failed = 0;
@@ -19,12 +20,12 @@ const files = {
 
 const requiredNodes = {
   guard: [
-    'Messenger Webhook', 'Telegram Trigger', 'Normalize Message',
+    'Messenger Webhook', 'Verify Meta Signature', 'Telegram Trigger', 'Normalize Message',
     'Rate Limit + Dedupe', 'LinkShield Risk Check',
     'Warn User + Human Handoff', 'Error Handler',
   ],
   appointment: [
-    'Booking Webhook', 'Validate Request', 'Conflict Check',
+    'Booking Webhook', 'Verify Webhook Token', 'Validate Request', 'Conflict Check',
     'Create Booking', 'Cancel Booking', 'Reschedule Booking',
     'Schedule Reminder', 'Error Handler',
   ],
@@ -33,7 +34,7 @@ const requiredNodes = {
     'Build Digest', 'Build Alert', 'Send Digest', 'Error Handler',
   ],
   intake: [
-    'Form Webhook', 'Validate Submission', 'Spam + Duplicate Check',
+    'Form Webhook', 'Verify Webhook Token', 'Validate Submission', 'Spam + Duplicate Check',
     'Accepted?', 'Prepare Sheet Row', 'Quarantine for Review',
     'Send Acknowledgement', 'Error Handler',
   ],
@@ -195,12 +196,12 @@ check('changelog records cycle 3',
   fs.readFileSync(path.join(root, 'CHANGELOG.md'), 'utf8').includes('Cycle 3'));
 
 // --- Cycle 3 audit round 2: execute Code nodes, cross-file consistency ---
-function runCode(rel, nodeName, input, store) {
+function runCode(rel, nodeName, input, store, env) {
   const wf = JSON.parse(fs.readFileSync(path.join(root, rel), 'utf8'));
   const node = wf.nodes.find(n => n.name === nodeName);
   const $input = { first: () => ({ json: input }), all: () => [{ json: input }] };
-  const fn = new Function('$input', '$getWorkflowStaticData', node.parameters.jsCode);
-  return fn($input, () => store || {})[0].json;
+  const fn = new Function('$input', '$getWorkflowStaticData', '$env', 'require', node.parameters.jsCode);
+  return fn($input, () => store || {}, env || {}, require)[0].json;
 }
 const intakeStore = {};
 const cleanV = runCode(files.intake, 'Validate Submission', examples.formIntakeGuard.cleanSubmission, intakeStore);
@@ -286,6 +287,168 @@ for (const f of repoFiles.filter(f => f.endsWith('.md'))) {
   }
 }
 check('all relative markdown links point at real files', linksOk);
+
+// --- Security hardening: privacy setting, webhook auth, random IDs,
+// --- phone-matched cancel/reschedule, formula injection, input caps ---
+for (const rel of Object.values(files)) {
+  const wf = JSON.parse(fs.readFileSync(path.join(root, rel), 'utf8'));
+  check(rel + ' saveDataErrorExecution is "none" (no personal data in error executions)',
+    wf.settings.saveDataErrorExecution === 'none');
+}
+check('validator enforces saveDataErrorExecution "none"',
+  fs.readFileSync(path.join(root, 'scripts/validate-workflows.js'), 'utf8')
+    .includes("saveDataErrorExecution !== 'none'"));
+
+// Workflow 01: Meta X-Hub-Signature-256 verification (test fixture secret,
+// not a real credential; the workflow itself only names the env variable).
+const metaSecret = 'unit-test-secret-not-real';
+const metaPayload = { entry: [{ messaging: [{ sender: { id: 'PSID_PLACEHOLDER' }, message: { text: 'hi https://www.google.com' } }] }] };
+const metaRaw = JSON.stringify(metaPayload);
+const metaSig = 'sha256=' + nodeCrypto.createHmac('sha256', metaSecret).update(metaRaw, 'utf8').digest('hex');
+const metaOk = runCode(files.guard, 'Verify Meta Signature',
+  { headers: { 'x-hub-signature-256': metaSig }, rawBody: metaRaw, body: metaPayload },
+  {}, { META_APP_SECRET: metaSecret });
+check('logic: valid Meta signature is accepted and payload passes through',
+  metaOk.signatureValid === true && metaOk.entry[0].messaging[0].sender.id === 'PSID_PLACEHOLDER');
+check('logic: Meta verification never passes the secret or headers downstream',
+  !JSON.stringify(metaOk).includes(metaSecret) && metaOk.headers === undefined);
+const metaTampered = runCode(files.guard, 'Verify Meta Signature',
+  { headers: { 'x-hub-signature-256': metaSig }, rawBody: metaRaw.replace('google.com', 'evil.example'), body: metaPayload },
+  {}, { META_APP_SECRET: metaSecret });
+check('logic: tampered Meta payload fails signature verification', metaTampered.signatureValid === false);
+const metaNoSecret = runCode(files.guard, 'Verify Meta Signature',
+  { headers: { 'x-hub-signature-256': metaSig }, rawBody: metaRaw, body: metaPayload }, {}, {});
+check('logic: Meta verification fails closed when META_APP_SECRET is unset',
+  metaNoSecret.signatureValid === false && metaNoSecret.authConfigured === false);
+const metaNoHeader = runCode(files.guard, 'Verify Meta Signature',
+  { headers: {}, rawBody: metaRaw, body: metaPayload }, {}, { META_APP_SECRET: metaSecret });
+check('logic: missing X-Hub-Signature-256 header is rejected', metaNoHeader.signatureValid === false);
+check('workflow 01 names the env var and header, with no hardcoded secret',
+  fs.readFileSync(path.join(root, files.guard), 'utf8').includes('META_APP_SECRET') &&
+  fs.readFileSync(path.join(root, files.guard), 'utf8').includes('x-hub-signature-256'));
+
+// Workflows 02/04: header token check (test fixture token, not a real one).
+const tokenEnv = { SHIELDFLOW_WEBHOOK_TOKEN: 'unit-test-token-not-real' };
+const tokenOk = runCode(files.appointment, 'Verify Webhook Token',
+  { headers: { 'x-shieldflow-token': 'unit-test-token-not-real' }, body: { action: 'book' } }, {}, tokenEnv);
+check('logic: matching X-Shieldflow-Token passes workflow 02 check',
+  tokenOk.tokenValid === true && tokenOk.authConfigured === true && tokenOk.body.action === 'book');
+check('logic: token check never passes the token value downstream',
+  !JSON.stringify(tokenOk).includes('unit-test-token-not-real'));
+const tokenBad = runCode(files.appointment, 'Verify Webhook Token',
+  { headers: { 'x-shieldflow-token': 'wrong-token' }, body: { action: 'book' } }, {}, tokenEnv);
+const tokenMissing = runCode(files.appointment, 'Verify Webhook Token',
+  { headers: {}, body: { action: 'book' } }, {}, tokenEnv);
+check('logic: mismatched or missing token is rejected in workflow 02',
+  tokenBad.tokenValid === false && tokenMissing.tokenValid === false);
+const tokenUnset = runCode(files.appointment, 'Verify Webhook Token',
+  { headers: {}, body: { action: 'book' } }, {}, {});
+check('logic: unconfigured token passes for local testing, flagged authConfigured false',
+  tokenUnset.tokenValid === true && tokenUnset.authConfigured === false);
+const formTokenBad = runCode(files.intake, 'Verify Webhook Token',
+  { headers: { 'x-shieldflow-token': 'wrong-token' }, body: { name: 'Example Visitor' } }, {}, tokenEnv);
+const formTokenOk = runCode(files.intake, 'Verify Webhook Token',
+  { headers: { 'X-Shieldflow-Token': 'unit-test-token-not-real' }, body: { name: 'Example Visitor' } }, {}, tokenEnv);
+check('logic: workflow 04 token check rejects mismatch and accepts match',
+  formTokenBad.tokenValid === false && formTokenOk.tokenValid === true);
+
+// Booking IDs: random UUIDs, not timestamp-derived.
+const bookingStore = { bookings: [] };
+const mkBooking = () => runCode(files.appointment, 'Create Booking',
+  { name: 'Example Patient', phone: '+8801XXXXXXXXX', service: 'General consultation',
+    startMs: Date.now() + 24 * 3600 * 1000, endMs: Date.now() + 24 * 3600 * 1000 + 30 * 60000 },
+  bookingStore);
+const booking1 = mkBooking();
+const booking2 = mkBooking();
+const uuidRe = /^SF-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+check('logic: booking IDs are random UUIDs and unique',
+  uuidRe.test(booking1.booking.id) && uuidRe.test(booking2.booking.id) &&
+  booking1.booking.id !== booking2.booking.id);
+const appointmentRaw = fs.readFileSync(path.join(root, files.appointment), 'utf8');
+check('booking ID uses crypto.randomUUID with a random fallback, not the timestamp',
+  appointmentRaw.includes('crypto.randomUUID') && appointmentRaw.includes('getRandomValues') &&
+  !appointmentRaw.includes('Date.now().toString(36)'));
+
+// Cancel/reschedule must match the phone number, not the ID alone.
+const cancelStore = { bookings: [{ id: 'SF-TEST', name: 'Example Patient', phone: '+8801XXXXXXXXX',
+  service: 'General consultation', start: Date.now() + 86400000, end: Date.now() + 88200000, status: 'confirmed' }] };
+const cancelWrong = runCode(files.appointment, 'Cancel Booking',
+  { bookingId: 'SF-TEST', phone: '+8801999999999' }, cancelStore);
+check('logic: cancel with wrong phone does not cancel and reveals nothing',
+  cancelStore.bookings[0].status === 'confirmed' && cancelWrong.reply.includes('not found'));
+const cancelRight = runCode(files.appointment, 'Cancel Booking',
+  { bookingId: 'SF-TEST', phone: '+880 1XX XXX XXXX' }, cancelStore);
+check('logic: cancel with matching phone (reformatted) cancels',
+  cancelStore.bookings[0].status === 'cancelled' && cancelRight.reply.includes('Cancelled'));
+const reschedStart = Date.now() + 2 * 86400000;
+const reschedStore = { bookings: [{ id: 'SF-TEST2', name: 'Example Patient', phone: '+8801XXXXXXXXX',
+  service: 'General consultation', start: reschedStart, end: reschedStart + 1800000, status: 'confirmed' }] };
+const reschedWrong = runCode(files.appointment, 'Reschedule Booking',
+  { bookingId: 'SF-TEST2', phone: '+8801999999999', newStart: new Date(reschedStart + 3600000).toISOString() }, reschedStore);
+check('logic: reschedule with wrong phone changes nothing',
+  reschedStore.bookings[0].start === reschedStart && reschedWrong.reply.includes('not found'));
+const reschedRight = runCode(files.appointment, 'Reschedule Booking',
+  { bookingId: 'SF-TEST2', phone: '+8801XXXXXXXXX', newStart: new Date(reschedStart + 3600000).toISOString() }, reschedStore);
+check('logic: reschedule with matching phone moves the booking',
+  reschedStore.bookings[0].start === reschedStart + 3600000 && reschedRight.reply.includes('Rescheduled'));
+check('logic: cancel without phone fails validation',
+  runCode(files.appointment, 'Validate Request', { action: 'cancel', bookingId: 'SF-TEST' }, {}).valid === false);
+check('sample cancel/reschedule payloads carry the placeholder phone',
+  appt.cancel.phone === appt.book.phone && appt.reschedule.phone === appt.book.phone);
+
+// Workflow 04: spreadsheet formula injection guard.
+for (const evil of ['=2+5', '+2+5', '-2+5', '@SUM(A1:A2)', '\t=2+5', '\r=2+5', '  =2+5']) {
+  const row = runCode(files.intake, 'Prepare Sheet Row',
+    { name: evil, email: 'visitor@example.com', category: 'general',
+      message: 'A perfectly normal message.', spamScore: 0 }, {});
+  check('logic: sheet cell ' + JSON.stringify(evil) + ' is apostrophe-prefixed',
+    row.row.name === "'" + evil);
+}
+const normalRow = runCode(files.intake, 'Prepare Sheet Row',
+  { name: 'Example Visitor', email: 'visitor@example.com', category: 'support',
+    message: '=HYPERLINK("https://evil.example","click")', spamScore: 0 }, {});
+check('logic: normal sheet values unchanged, formula message prefixed',
+  normalRow.row.name === 'Example Visitor' && normalRow.row.message.startsWith("'="));
+
+// Input-size caps and error truncation.
+const bigMsg = runCode(files.guard, 'Normalize Message',
+  { message: { chat: { id: 123 }, text: 'https://example.com/' + 'a'.repeat(3000) + ' ' + 'y'.repeat(5000) } }, {});
+check('logic: normalize caps message text at 4000 and links at 2048 chars',
+  bigMsg.text.length === 4000 && bigMsg.links[0].length <= 2048);
+const manyLinks = runCode(files.guard, 'Normalize Message',
+  { message: { chat: { id: 123 }, text: Array.from({ length: 15 }, (_, i) => 'https://example.com/' + i).join(' ') } }, {});
+check('logic: normalize caps the link list at 10', manyLinks.links.length === 10);
+check('logic: booking validation rejects oversized fields',
+  runCode(files.appointment, 'Validate Request',
+    { action: 'book', name: 'n'.repeat(81), phone: '+8801XXXXXXXXX', service: 'S', start: future }, {}).valid === false &&
+  runCode(files.appointment, 'Validate Request',
+    { action: 'cancel', bookingId: 'b'.repeat(101), phone: '+8801XXXXXXXXX' }, {}).valid === false);
+check('logic: form validation rejects oversized email',
+  runCode(files.intake, 'Validate Submission',
+    { name: 'Example Visitor', email: 'a'.repeat(250) + '@example.com',
+      message: 'A perfectly normal message.', consent: true, website: '' }, {}).valid === false);
+for (const [label, rel] of [['workflow 01', files.guard], ['workflow 02', files.appointment]]) {
+  const logged = runCode(rel, 'Log Error Safely',
+    { workflow: { name: 'shieldflow' }, execution: { error: { message: 'e'.repeat(1000) } } }, {});
+  check('logic: ' + label + ' error log truncates messages to 200 chars', logged.error.length === 200);
+}
+
+// Docs and templates carry the new setup and warnings.
+const setupText = fs.readFileSync(path.join(root, 'docs/setup.md'), 'utf8');
+const securityText = fs.readFileSync(path.join(root, 'SECURITY.md'), 'utf8');
+check('setup + SECURITY document webhook auth env vars and headers',
+  ['META_APP_SECRET', 'SHIELDFLOW_WEBHOOK_TOKEN', 'X-Hub-Signature-256', 'X-Shieldflow-Token']
+    .every(s => setupText.includes(s) && securityText.includes(s)));
+check('feature request template warns against pasting secrets',
+  fs.readFileSync(path.join(root, '.github/ISSUE_TEMPLATE/feature_request.md'), 'utf8')
+    .includes('Never paste real secrets'));
+check('curl examples send the token header and phone for cancel/reschedule',
+  fs.readFileSync(path.join(root, 'examples/curl-examples.sh'), 'utf8').includes('X-Shieldflow-Token') &&
+  fs.readFileSync(path.join(root, 'examples/curl-examples.sh'), 'utf8').includes('"action":"cancel","bookingId":"SF-EXAMPLE","phone"'));
+check('README and changelog record the security hardening',
+  readme.includes('X-Hub-Signature-256') && readme.includes('formula injection') &&
+  fs.readFileSync(path.join(root, 'CHANGELOG.md'), 'utf8').includes('Security hardening'));
+
 
 console.log(failed === 0 ? '\nAll ShieldFlow tests passed.' : '\n' + failed + ' test(s) failed.');
 process.exit(failed === 0 ? 0 : 1);
