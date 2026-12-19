@@ -6,11 +6,12 @@
             "name": "Example Patient",
             "phone": "+8801XXXXXXXXX",
             "service": "General consultation",
-            "start": "2026-12-20T10:00:00+06:00"
+            "start": "2027-06-15T10:00:00+06:00"
         },
         "cancel": {
             "action": "cancel",
-            "bookingId": "SF-EXAMPLE"
+            "bookingId": "SF-EXAMPLE",
+            "phone": "+8801XXXXXXXXX"
         },
         "invalid": {
             "action": "book",
@@ -19,7 +20,43 @@
         "reschedule": {
             "action": "reschedule",
             "bookingId": "SF-EXAMPLE",
-            "newStart": "2026-12-20T11:00:00+06:00"
+            "newStart": "2027-06-15T11:00:00+06:00",
+            "phone": "+8801XXXXXXXXX"
+        }
+    },
+    "formIntakeGuard": {
+        "cleanSubmission": {
+            "category": "support",
+            "consent": true,
+            "email": "visitor@example.com",
+            "message": "Hello, I would like to know your opening hours on Friday.",
+            "name": "Example Visitor",
+            "submittedInSeconds": 45,
+            "website": ""
+        },
+        "honeypotSubmission": {
+            "category": "general",
+            "consent": true,
+            "email": "visitor@example.com",
+            "message": "A normal-looking message that a bot filled in.",
+            "name": "Example Visitor",
+            "submittedInSeconds": 1,
+            "website": "https://spam.example"
+        },
+        "invalidSubmission": {
+            "consent": false,
+            "email": "not-an-email",
+            "message": "hi",
+            "name": "E"
+        },
+        "spamSubmission": {
+            "category": "general",
+            "consent": true,
+            "email": "bot@example.com",
+            "message": "FREE MONEY prize! Verify your account now https://a.example/x https://b.example/y https://c.example/z",
+            "name": "Prize Bot",
+            "submittedInSeconds": 2,
+            "website": ""
         }
     },
     "scamLinkGuard": {
