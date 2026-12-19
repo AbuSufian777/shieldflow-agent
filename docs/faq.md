@@ -13,7 +13,16 @@ The daily digest replies in English or Bangla (`lang: 'en'` or `'bn'` in workflo
 No. It is a fast first pass with reasons, plus human handoff on high risk. Always confirm in the official app before logging in or paying.
 
 ## Can I use only one workflow?
-Yes. Each JSON imports on its own. Workflow 03 only reads counters, so it is safe to add later.
+Yes. Each JSON imports on its own. Workflow 03 only reads counters and workflow 04 only prepares a sheet row, so both are safe to add later. Note that n8n static data is per-workflow, so real digest totals need one shared counter store (see `setup.md`).
+
+## What does the form intake guard do with spam?
+It quarantines it. Clean submissions become a sheet-row payload; risky ones (honeypot filled, link flooding, urgent money/OTP wording, duplicates within 10 minutes) are held for human review with no sheet row. The reply to the submitter never says which rule matched.
+
+## I edited a workflow. How do I check it before sharing?
+Run `node scripts/validate-workflows.js`. It checks inactive import, unique nodes, connection integrity, orphan nodes, branch counts, Code-node syntax, and token-shaped secrets — without printing file contents.
+
+## How do I get support?
+Open a GitHub issue with the workflow name, what you expected, and steps to reproduce using placeholder payloads. Never paste real tokens or personal data.
 
 ## How do I report a security problem?
 Privately, following [`SECURITY.md`](../SECURITY.md). Please do not open a public issue with a live scam link that contains personal data.

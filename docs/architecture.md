@@ -1,6 +1,6 @@
 # ShieldFlow Agent — Architecture
 
-Three small workflows, one idea: validate first, act second, and never leak a secret into a log.
+Four small workflows, one idea: validate first, act second, and never leak a secret into a log.
 
 ## Workflow 1 — Messenger & Telegram Scam-Link Guard
 
@@ -61,15 +61,6 @@ Design notes:
 - **Zero-setup store, honest limits:** bookings live in n8n static data for trials. For production, swap the store nodes for Google Calendar or a database, keeping the same field names.
 - **One shape out:** `{to, text, reminderAt}` — connect any sender, plus a Wait node for the 1-hour reminder.
 
-## Shared safety rules
-
-| Rule | How it is enforced |
-| --- | --- |
-| No credentials in the repo | Placeholders only; tests scan every file for token-shaped secrets |
-| No message text in error logs | Error handler logs the failure, never the payload |
-| Imports inactive | All workflows ship with `active: false` |
-| Human stays in the loop | High-risk links set `handoff: true` |
-
 ## Workflow 3 — Daily Digest & Health-Check Agent
 
 ```mermaid
@@ -89,3 +80,35 @@ Design notes:
 - **Counts, never contents:** the digest reads daily counters only — no message text, names, or phone numbers.
 - **Fail loud, not silent:** an unreplaced `digestTo` placeholder or 10+ errors turns the digest into an alert.
 - **Two languages:** English and Bangla digest text, chosen by one `lang` field.
+
+## Workflow 4 — Form-to-Sheet Intake Guard
+
+```mermaid
+flowchart TD
+    FW[Form Webhook] --> VS[Validate Submission]
+    VS --> SC[Spam + Duplicate Check]
+    SC --> A{Accepted?}
+    A -- yes --> PS[Prepare Sheet Row]
+    A -- no --> Q[Quarantine for Review]
+    PS --> SA[Send Acknowledgement]
+    Q --> SA
+    E[Error Handler] --> L[Log Error Safely]
+```
+
+Design notes:
+
+- **Nothing is stored before it is checked:** validation and the spam score run before any sheet row exists.
+- **Quarantine, do not silently drop:** risky submissions are held for a human, and the reply never reveals which rule matched.
+- **Fingerprints, not contents:** the duplicate guard keeps a short email-plus-message-start key for up to an hour, never the full submission in a log.
+- **One shape out:** `{to, text, quarantined}`, plus a `row` payload only for accepted submissions.
+
+## Shared safety rules
+
+| Rule | How it is enforced |
+| --- | --- |
+| No credentials in the repo | Placeholders only; tests scan every file for token-shaped secrets |
+| No message text in error logs | Error handler logs the failure, never the payload |
+| Imports inactive | All workflows ship with `active: false` |
+| Human stays in the loop | High-risk links set `handoff: true`; risky form submissions are quarantined |
+| Counters, honestly | Workflows 01/02 increment daily counters in their own static data; point them and workflow 03 at one shared sheet/database for real cross-workflow totals |
+
