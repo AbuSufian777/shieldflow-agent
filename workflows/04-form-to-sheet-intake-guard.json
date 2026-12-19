@@ -1,0 +1,233 @@
+{
+  "name": "ShieldFlow — Form-to-Sheet Intake Guard",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "shieldflow-form-intake",
+        "responseMode": "lastNode",
+        "options": {}
+      },
+      "id": "13b746c7-3739-4a7c-8693-8c7074f99c03",
+      "name": "Form Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1,
+      "position": [
+        240,
+        400
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Validate before anything is stored. Incomplete or oversized\n// submissions get a polite reply and never reach the sheet.\nconst d = $input.first().json.body || $input.first().json;\nconst problems = [];\nconst name = String(d.name || '').trim();\nconst email = String(d.email || '').trim().toLowerCase();\nconst message = String(d.message || '').trim();\nif (name.length < 2 || name.length > 80) problems.push('name must be 2-80 characters');\nif (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email)) problems.push('a valid email is required');\nif (message.length < 10 || message.length > 2000) problems.push('message must be 10-2000 characters');\nif (d.consent !== true) problems.push('consent must be true');\nreturn [{ json: {\n  name, email, message,\n  category: String(d.category || 'general').slice(0, 40),\n  // Honeypot + timing fields are passed through for the spam check.\n  honeypot: String(d.website || ''),\n  submittedInSeconds: Number(d.submittedInSeconds || 0),\n  valid: problems.length === 0, problems,\n} }];"
+      },
+      "id": "4bcc7440-02f3-4b7c-afc7-e0a7cc140014",
+      "name": "Validate Submission",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 1,
+      "position": [
+        460,
+        400
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Lightweight spam + duplicate check. A high score quarantines the\n// submission for human review instead of writing it to the sheet.\nconst d = $input.first().json;\nlet score = 0;\nconst reasons = [];\nif (!d.valid) { score += 100; reasons.push(...d.problems); }\nif (d.honeypot) { score += 100; reasons.push('honeypot field was filled'); }\nif (d.submittedInSeconds > 0 && d.submittedInSeconds < 3) { score += 40; reasons.push('submitted suspiciously fast'); }\nconst links = (d.message.match(/https?:\\/\\//gi) || []).length;\nif (links > 2) { score += 50; reasons.push('too many links: ' + links); }\nif (links > 0 && /(free money|prize|otp|verify your account|double your)/i.test(d.message)) {\n  score += 50; reasons.push('link with urgent money/OTP wording');\n}\nif (/(.)\\1{9,}/.test(d.message)) { score += 20; reasons.push('repeated-character flooding'); }\n// Duplicate guard: same email + same message start within 10 minutes.\n// Only a short fingerprint is kept, never the full message.\nconst store = $getWorkflowStaticData('global');\nstore.intakeSeen = store.intakeSeen || {};\nconst now = Date.now();\n// Store only a hashed fingerprint — never the email or message text.\nconst rawKey = d.email + '|' + d.message.slice(0, 60).toLowerCase();\nlet hash = 5381;\nfor (let i = 0; i < rawKey.length; i++) hash = ((hash << 5) + hash + rawKey.charCodeAt(i)) >>> 0;\nconst key = 'fp-' + hash.toString(36);\nif (store.intakeSeen[key] && now - store.intakeSeen[key] < 10 * 60 * 1000) {\n  score += 60; reasons.push('duplicate submission within 10 minutes');\n}\nstore.intakeSeen[key] = now;\nfor (const k of Object.keys(store.intakeSeen)) {\n  if (now - store.intakeSeen[k] > 60 * 60 * 1000) delete store.intakeSeen[k];\n}\nreturn [{ json: { ...d, spamScore: score, reasons, accepted: score < 50 } }];"
+      },
+      "id": "eb0a4fc3-6177-4542-85a8-338411803287",
+      "name": "Spam + Duplicate Check",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 1,
+      "position": [
+        680,
+        400
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "boolean": [
+            {
+              "value1": "={{ $json.accepted }}",
+              "value2": true
+            }
+          ]
+        }
+      },
+      "id": "79fbde85-c9a4-442e-b03e-c1269bcb5e18",
+      "name": "Accepted?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [
+        900,
+        400
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Returns a clean sheet-row payload. Wire this to your own Google\n// Sheets / database node with your own credentials. Nothing is\n// written by this node itself, and the sheet id is a placeholder.\nconst d = $input.first().json;\nreturn [{ json: {\n  sheetId: 'REPLACE_WITH_YOUR_SHEET_ID',\n  row: {\n    receivedAt: new Date().toISOString(),\n    name: d.name, email: d.email, category: d.category,\n    message: d.message, spamScore: d.spamScore,\n  },\n  to: d.email,\n  text: 'Thanks, ' + d.name + '. Your message was received and will be reviewed soon.',\n  quarantined: false,\n} }];"
+      },
+      "id": "851fa716-7239-4cfb-bb3a-749f2008fac3",
+      "name": "Prepare Sheet Row",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 1,
+      "position": [
+        1120,
+        240
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Held for human review: no sheet row is prepared, and the reply\n// does not reveal which spam rule matched.\nconst d = $input.first().json;\nreturn [{ json: {\n  to: d.email || 'REPLACE_WITH_YOUR_CHAT_ID',\n  text: 'Thanks for your message. It is held for a quick human review before we reply.',\n  quarantined: true, spamScore: d.spamScore, reasons: d.reasons,\n} }];"
+      },
+      "id": "400a7e20-0114-4f01-90aa-529a9b890b98",
+      "name": "Quarantine for Review",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 1,
+      "position": [
+        1120,
+        560
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Returns a clean {to, text, quarantined} payload for your own\n// email / Telegram / Messenger sender. Nothing is sent here itself.\nconst d = $input.first().json;\nreturn [{ json: { to: d.to, text: d.text, quarantined: !!d.quarantined,\n  ...(d.row ? { sheetId: d.sheetId, row: d.row } : {}) } }];"
+      },
+      "id": "82ca8b90-262a-426d-a24a-1e2204951fe4",
+      "name": "Send Acknowledgement",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 1,
+      "position": [
+        1340,
+        400
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "530263e1-3fb8-43d4-affd-180fe4ec8167",
+      "name": "Error Handler",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        240,
+        820
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Logs the failure only — never the submission, email, or secrets.\nconst e = $input.first().json;\nreturn [{ json: { logged: true, workflow: 'form-intake-guard',\n  error: String(e.error && e.error.message || 'unknown').slice(0, 200) } }];"
+      },
+      "id": "28cd77d8-f2cd-4fad-8339-1ba5706ec897",
+      "name": "Log Error Safely",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 1,
+      "position": [
+        460,
+        820
+      ]
+    }
+  ],
+  "connections": {
+    "Form Webhook": {
+      "main": [
+        [
+          {
+            "node": "Validate Submission",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Submission": {
+      "main": [
+        [
+          {
+            "node": "Spam + Duplicate Check",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Spam + Duplicate Check": {
+      "main": [
+        [
+          {
+            "node": "Accepted?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Accepted?": {
+      "main": [
+        [
+          {
+            "node": "Prepare Sheet Row",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Quarantine for Review",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Sheet Row": {
+      "main": [
+        [
+          {
+            "node": "Send Acknowledgement",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Quarantine for Review": {
+      "main": [
+        [
+          {
+            "node": "Send Acknowledgement",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Error Handler": {
+      "main": [
+        [
+          {
+            "node": "Log Error Safely",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataErrorExecution": "all"
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": [
+    {
+      "name": "shieldflow"
+    },
+    {
+      "name": "form-intake"
+    }
+  ]
+}

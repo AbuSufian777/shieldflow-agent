@@ -23,7 +23,7 @@
     },
     {
       "parameters": {
-        "jsCode": "// Reads counters the other ShieldFlow workflows keep in static data.\n// No message text, names, or phone numbers are read or reported.\nconst store = $getWorkflowStaticData('global');\nconst today = new Date().toISOString().slice(0, 10);\nconst stats = store.dailyStats || {};\nconst day = stats[today] || {};\nreturn [{ json: {\n  date: today,\n  linksChecked: day.linksChecked || 0,\n  highRiskBlocked: day.highRiskBlocked || 0,\n  bookingsCreated: day.bookingsCreated || 0,\n  bookingsCancelled: day.bookingsCancelled || 0,\n  errors: day.errors || 0,\n  // Set lang to 'bn' for a Bangla digest, 'en' for English.\n  lang: 'en',\n  // Replace with your own chat id / channel placeholder. Never a token.\n  digestTo: 'REPLACE_WITH_YOUR_CHAT_ID',\n} }];"
+        "jsCode": "// Reads daily counters. n8n static data is per-workflow, so for real\n// cross-workflow totals point this at one shared sheet/database (see setup.md).\n// No message text, names, or phone numbers are read or reported.\nconst store = $getWorkflowStaticData('global');\nconst today = new Date().toISOString().slice(0, 10);\nconst stats = store.dailyStats || {};\nconst day = stats[today] || {};\nreturn [{ json: {\n  date: today,\n  linksChecked: day.linksChecked || 0,\n  highRiskBlocked: day.highRiskBlocked || 0,\n  bookingsCreated: day.bookingsCreated || 0,\n  bookingsCancelled: day.bookingsCancelled || 0,\n  errors: day.errors || 0,\n  // Set lang to 'bn' for a Bangla digest, 'en' for English.\n  lang: 'en',\n  // Replace with your own chat id / channel placeholder. Never a token.\n  digestTo: 'REPLACE_WITH_YOUR_CHAT_ID',\n} }];"
       },
       "id": "7492684b-bea1-497a-a5af-4ccff4f4696a",
       "name": "Collect Stats",

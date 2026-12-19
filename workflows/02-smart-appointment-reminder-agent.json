@@ -19,7 +19,7 @@
     },
     {
       "parameters": {
-        "jsCode": "const b=$input.first().json.body||$input.first().json;\nconst action=(b.action||'book').toLowerCase();\nconst errors=[];\nif(!['book','cancel','reschedule'].includes(action))errors.push('action must be book, cancel or reschedule');\nif(action==='book'&&(!b.name||!b.phone||!b.service||!b.start))errors.push('book needs name, phone, service, start');\nif(action!=='book'&&!b.bookingId)errors.push(action+' needs bookingId');\nif(action==='reschedule'&&!b.newStart)errors.push('reschedule needs newStart');\nreturn [{json:{...b,action,valid:errors.length===0,errors}}];"
+        "jsCode": "// Validate before touching the booking store: known action, required\n// fields, a real future start time, and a sane duration.\nconst b = $input.first().json.body || $input.first().json;\nconst action = String(b.action || 'book').toLowerCase();\nconst errors = [];\nif (!['book', 'cancel', 'reschedule'].includes(action)) errors.push('action must be book, cancel or reschedule');\nif (action === 'book' && (!b.name || !b.phone || !b.service || !b.start)) errors.push('book needs name, phone, service, start');\nif (action !== 'book' && !b.bookingId) errors.push(action + ' needs bookingId');\nif (action === 'reschedule' && !b.newStart) errors.push('reschedule needs newStart');\nconst startValue = action === 'reschedule' ? b.newStart : b.start;\nif ((action === 'book' && b.start) || (action === 'reschedule' && b.newStart)) {\n  const startMs = new Date(startValue).getTime();\n  if (Number.isNaN(startMs)) errors.push('start time is not a valid date');\n  else if (startMs <= Date.now()) errors.push('start time must be in the future');\n}\nif (b.durationMin !== undefined) {\n  const mins = Number(b.durationMin);\n  if (!Number.isFinite(mins) || mins < 5 || mins > 480) errors.push('durationMin must be between 5 and 480');\n}\nreturn [{ json: { ...b, action, valid: errors.length === 0, errors } }];"
       },
       "id": "w2-02",
       "name": "Validate Request",
@@ -131,7 +131,7 @@
     },
     {
       "parameters": {
-        "jsCode": "const s=$getWorkflowStaticData('global');const j=$input.first().json;\nconst booking={id:'SF-'+Date.now().toString(36).toUpperCase(),name:j.name,phone:j.phone,service:j.service,start:j.startMs,end:j.endMs,status:'confirmed'};\ns.bookings.push(booking);\nreturn [{json:{...j,booking,reply:'✅ Booked '+booking.id+': '+j.service+' at '+new Date(j.startMs).toLocaleString()+'. Reply CANCEL '+booking.id+' to cancel.'}}];"
+        "jsCode": "const s=$getWorkflowStaticData('global');const j=$input.first().json;\nconst booking={id:'SF-'+Date.now().toString(36).toUpperCase(),name:j.name,phone:j.phone,service:j.service,start:j.startMs,end:j.endMs,status:'confirmed'};\ns.bookings.push(booking);\n// Daily counter for workflow 03 (counts only, no personal data).\nconst _s=s;const _today=new Date().toISOString().slice(0,10);_s.dailyStats=_s.dailyStats||{};_s.dailyStats[_today]=_s.dailyStats[_today]||{};_s.dailyStats[_today].bookingsCreated=(_s.dailyStats[_today].bookingsCreated||0)+1;\nreturn [{json:{...j,booking,reply:'✅ Booked '+booking.id+': '+j.service+' at '+new Date(j.startMs).toLocaleString()+'. Reply CANCEL '+booking.id+' to cancel.'}}];"
       },
       "id": "w2-07",
       "name": "Create Booking",
@@ -144,7 +144,7 @@
     },
     {
       "parameters": {
-        "jsCode": "const j=$input.first().json;const base=j.endMs;\nconst opts=[0,1,2].map(i=>new Date(base+i*30*60000).toLocaleString());\nreturn [{json:{...j,reply:'That slot is taken. Next options: '+opts.join(' · ')}}];"
+        "jsCode": "// Suggest the next slots that are actually free, not just the next\n// clock times — each option is checked against confirmed bookings.\nconst s = $getWorkflowStaticData('global'); s.bookings = s.bookings || [];\nconst j = $input.first().json;\nconst mins = j.durationMin || 30;\nconst opts = [];\nlet candidate = j.endMs;\nfor (let step = 0; step < 48 && opts.length < 3; step++) {\n  const end = candidate + mins * 60000;\n  const clash = s.bookings.some(x => x.status === 'confirmed' && candidate < x.end && end > x.start);\n  if (!clash && candidate > Date.now()) opts.push(new Date(candidate).toLocaleString());\n  candidate += 30 * 60000;\n}\nconst reply = opts.length\n  ? 'That slot is taken. Next free options: ' + opts.join(' · ')\n  : 'That slot is taken and no free slot was found in the next day. Please try another day.';\nreturn [{ json: { ...j, reply, suggestedSlots: opts } }];"
       },
       "id": "w2-08",
       "name": "Suggest Next Slots",
@@ -157,7 +157,7 @@
     },
     {
       "parameters": {
-        "jsCode": "const s=$getWorkflowStaticData('global');s.bookings=s.bookings||[];\nconst j=$input.first().json;const b=s.bookings.find(x=>x.id===j.bookingId);\nif(!b)return [{json:{...j,reply:'Booking '+j.bookingId+' not found.'}}];\nb.status='cancelled';\nreturn [{json:{...j,booking:b,reply:'Cancelled '+b.id+'. The slot is free again.'}}];"
+        "jsCode": "const s=$getWorkflowStaticData('global');s.bookings=s.bookings||[];\nconst j=$input.first().json;const b=s.bookings.find(x=>x.id===j.bookingId);\nif(!b)return [{json:{...j,reply:'Booking '+j.bookingId+' not found.'}}];\nb.status='cancelled';\n// Daily counter for workflow 03 (counts only, no personal data).\nconst _s=s;const _today=new Date().toISOString().slice(0,10);_s.dailyStats=_s.dailyStats||{};_s.dailyStats[_today]=_s.dailyStats[_today]||{};_s.dailyStats[_today].bookingsCancelled=(_s.dailyStats[_today].bookingsCancelled||0)+1;\nreturn [{json:{...j,booking:b,reply:'Cancelled '+b.id+'. The slot is free again.'}}];"
       },
       "id": "w2-09",
       "name": "Cancel Booking",
